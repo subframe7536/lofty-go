@@ -1608,6 +1608,12 @@ func mp4ValidateAtoms(file meta.FileLike, end int64, mode meta.ParsingMode, cont
 	}
 }
 
+// mp4WriteParseError wraps a parse failure hit while writing, mirroring
+// Rust's `map_err(FileParseError::from)?` into a FileEncodingError.
+func mp4WriteParseError(src error) error {
+	return &meta.FileEncodingError{FileType: meta.FileTypeMp4, Source: &meta.FileParseError{FileType: meta.FileTypeMp4, Source: src}}
+}
+
 func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.WriteOptions) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return &meta.FileEncodingError{Source: err}
@@ -1626,20 +1632,20 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 	// Its errors surface as `FileParseError` (`verify_mp4(..).map_err(FileParseError::from)`).
 	first, err := mp4ReadBoxBound(file, uint64(streamEnd), mode) // #nosec G115 -- streamEnd is a non-negative Seek(0, SeekEnd) position
 	if err != nil {
-		return &meta.FileParseError{Source: err}
+		return mp4WriteParseError(err)
 	}
 	if first == nil || string(first.name[:]) != "ftyp" {
-		return &meta.FileParseError{Source: &Mp4ParseError{Source: &meta.UnknownFormatError{}}}
+		return mp4WriteParseError(&Mp4ParseError{Source: &meta.UnknownFormatError{}})
 	}
 	if first.size < 4 {
-		return &meta.FileParseError{Source: util.NewNotEnoughDataError(12)}
+		return mp4WriteParseError(util.NewNotEnoughDataError(12))
 	}
 	var brand [4]byte
 	if _, err := io.ReadFull(file, brand[:]); err != nil {
-		return &meta.FileParseError{Source: &Mp4ParseError{Source: err}}
+		return mp4WriteParseError(&Mp4ParseError{Source: err})
 	}
 	if _, err := util.Utf8DecodeStr(brand[:]); err != nil {
-		return &meta.FileParseError{Source: &Mp4ParseError{Message: "malformed ftyp major brand"}}
+		return mp4WriteParseError(&Mp4ParseError{Message: "malformed ftyp major brand"})
 	}
 
 	// Rust builds the ContextualAtom tree up front; malformed containers
@@ -1684,7 +1690,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 		}
 	}
 	if moov == nil {
-		return &meta.FileParseError{Source: &Mp4ParseError{Message: `file does not contain a "moov" atom`}}
+		return mp4WriteParseError(&Mp4ParseError{Message: `file does not contain a "moov" atom`})
 	}
 
 	// Encode the ilst atom

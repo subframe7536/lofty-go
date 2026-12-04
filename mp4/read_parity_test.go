@@ -57,3 +57,20 @@ func TestMp4UdtaErrorIsTagParseError(t *testing.T) {
 		t.Fatalf("error = %v, want an Mp4Ilst TagParseError", err)
 	}
 }
+
+// Rust's write_to maps verify/missing-moov failures through FileParseError
+// into the returned FileEncodingError.
+func TestMp4WriteParseErrorIsEncodingError(t *testing.T) {
+	mem := &memFileLike{buf: append([]byte(nil), mp4TestFtyp...)}
+	ilst := NewIlst()
+	ilst.SetTitle("t")
+	err := mp4WriteIlstDataInner(mem, ilst, meta.NewWriteOptions())
+	var fee *meta.FileEncodingError
+	if !errors.As(err, &fee) || fee.FileType != meta.FileTypeMp4 {
+		t.Fatalf("error = %v, want an MP4 FileEncodingError", err)
+	}
+	var fpe *meta.FileParseError
+	if !errors.As(err, &fpe) || fpe.FileType != meta.FileTypeMp4 {
+		t.Fatalf("error = %v, want a wrapped MP4 FileParseError", err)
+	}
+}
