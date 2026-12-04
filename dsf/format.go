@@ -1,21 +1,17 @@
 package dsf
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/subframe7536/lofty-go/id3v2"
 	meta "github.com/subframe7536/lofty-go/internal/meta"
 	"github.com/subframe7536/lofty-go/internal/util"
-)
-
-var (
-	dsdFmtPreamble = []byte("fmt ")
-	dsdPreamble    = []byte("DSD ")
 )
 
 // --- DSF ---
@@ -63,117 +59,209 @@ type DsfFile struct {
 	ID3v2      meta.Option[*id3v2.Id3v2Tag]
 }
 
+// dsfError builds a DSF parse error, mirroring Rust `DsfParseError`.
+func dsfError(source error) error {
+	return &meta.FileParseError{FileType: meta.FileTypeDsf, Source: source}
+}
+
+// dsfChunk is a DSF chunk header (Rust `DsfChunk`).
+type dsfChunk struct {
+	id   [4]byte
+	size uint64
+}
+
+// readDsfChunk mirrors Rust `read_chunk`: sizes include the 12-byte ID+size
+// prefix, so anything smaller is a size mismatch.
+func readDsfChunk(r io.Reader) (dsfChunk, error) {
+	var c dsfChunk
+	if _, err := io.ReadFull(r, c.id[:]); err != nil {
+		return c, err
+	}
+	if err := binary.Read(r, binary.LittleEndian, &c.size); err != nil {
+		return c, err
+	}
+	if c.size < 12 {
+		return c, &meta.SizeMismatchError{}
+	}
+	return c, nil
+}
+
+// dsdChunk is the "DSD " header chunk (Rust `DsdChunk`). A zero
+// metadataPtr means there is no tag.
+type dsdChunk struct {
+	totalFileSize uint64
+	metadataPtr   uint64
+}
+
+// readDsdChunk mirrors Rust `DsdChunk::read` (including `verify_dsf`).
+func readDsdChunk(r io.Reader) (dsdChunk, error) {
+	var d dsdChunk
+	c, err := readDsfChunk(r)
+	if err != nil {
+		return d, err
+	}
+	if string(c.id[:]) != "DSD " {
+		return d, errors.New(`file missing "DSD " chunk`)
+	}
+	if c.size != 28 {
+		return d, errors.New(`file has invalid "DSD " chunk size`)
+	}
+	var fields [2]uint64
+	if err := binary.Read(r, binary.LittleEndian, &fields); err != nil {
+		return d, err
+	}
+	d.totalFileSize, d.metadataPtr = fields[0], fields[1]
+	return d, nil
+}
+
+// escapeASCII mirrors Rust's `<[u8]>::escape_ascii` display.
+func escapeASCII(b []byte) string {
+	var sb strings.Builder
+	for _, c := range b {
+		switch c {
+		case '\t':
+			sb.WriteString(`\t`)
+		case '\r':
+			sb.WriteString(`\r`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\\', '\'', '"':
+			sb.WriteByte('\\')
+			sb.WriteByte(c)
+		default:
+			if c >= 0x20 && c < 0x7F {
+				sb.WriteByte(c)
+			} else {
+				fmt.Fprintf(&sb, "\\x%02x", c)
+			}
+		}
+	}
+	return sb.String()
+}
+
+// readDsfProperties mirrors Rust `dsf::properties::read_properties`: the
+// fmt chunk is validated field by field in on-disk order.
+func readDsfProperties(r io.Reader, totalFileSize uint64, p *DsfProperties) error {
+	c, err := readDsfChunk(r)
+	if err != nil {
+		return err
+	}
+	if string(c.id[:]) != "fmt " {
+		return fmt.Errorf("expected fmt chunk, found: %s", escapeASCII(c.id[:]))
+	}
+	if c.size != 52 {
+		return fmt.Errorf("expected fmt chunk size of 52, found: %d", c.size)
+	}
+	u32 := func() (uint32, error) {
+		var v uint32
+		return v, binary.Read(r, binary.LittleEndian, &v)
+	}
+	version, err := u32()
+	if err != nil {
+		return err
+	}
+	if version != 1 {
+		return fmt.Errorf("unsupported format version: %d", version)
+	}
+	formatID, err := u32()
+	if err != nil {
+		return err
+	}
+	p.FormatId = DsfFormatId(formatID)
+	channelType, err := u32()
+	if err != nil {
+		return err
+	}
+	if channelType > math.MaxUint8 {
+		return fmt.Errorf("unsupported channel type: %d", channelType)
+	}
+	mask := meta.ChannelMaskFromDsfChannelType(uint8(channelType))
+	if mask.IsNone() {
+		return fmt.Errorf("unsupported channel type: %d", channelType)
+	}
+	p.ChannelMask = mask
+	channels, err := u32()
+	if err != nil {
+		return err
+	}
+	if channels < 1 || channels > 6 {
+		return fmt.Errorf("unsupported channel count: %d", channels)
+	}
+	p.Channels = uint8(channels)
+	if p.SampleRate, err = u32(); err != nil {
+		return err
+	}
+	bitDepth, err := u32()
+	if err != nil {
+		return err
+	}
+	p.BitDepth = uint8(bitDepth) // #nosec G115 -- mirrors Rust `as u8` cast; truncation is intentional parity
+	// Rust truncates bit_depth to u8 before the bitrate calculation
+	p.AudioBitrate = uint32(util.DivRound(uint64(p.Channels)*uint64(p.SampleRate)*uint64(p.BitDepth), 1000)) // #nosec G115 -- mirrors Rust `as u32` cast; truncation is intentional parity
+	if err := binary.Read(r, binary.LittleEndian, &p.SampleCount); err != nil {
+		return err
+	}
+	if p.BlockSize, err = u32(); err != nil {
+		return err
+	}
+	if _, err := u32(); err != nil { // reserved
+		return err
+	}
+
+	if p.SampleRate == 0 || p.SampleCount == 0 {
+		return nil
+	}
+	// Rust: (u128(sample_count) * 1000).div_round(u128(sample_rate))
+	millis := util.MulDivRound(p.SampleCount, 1000, uint64(p.SampleRate))
+	p.Duration = util.DurationFromMillis(millis)
+	if millis > 0 {
+		// Rust uses the declared total_file_size, not the actual stream length
+		p.OverallBitrate = uint32(util.DivRound(util.SaturatingMul(totalFileSize, 8), millis)) // #nosec G115 -- mirrors Rust `as u32` cast; truncation is intentional parity
+	}
+	return nil
+}
+
 // DsfFileReadFrom reads a [DsfFile] from a reader.
 func DsfFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*DsfFile, error) {
 	var file DsfFile
 	start, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
-		return nil, &meta.FileParseError{Source: err}
+		return nil, dsfError(err)
 	}
 	streamEnd, err := reader.Seek(0, io.SeekEnd)
 	if err != nil {
-		return nil, &meta.FileParseError{Source: err}
+		return nil, dsfError(err)
 	}
 	streamLen := uint64(streamEnd - start) // #nosec G115 -- stream end position is always >= the current in-stream position
 	if _, err := reader.Seek(start, io.SeekStart); err != nil {
-		return nil, &meta.FileParseError{Source: err}
+		return nil, dsfError(err)
 	}
 
-	// DSD chunk: "DSD " + size u64le + file_size u64le + meta_ptr u64le
-	var dsd [28]byte
-	if _, err := io.ReadFull(reader, dsd[:]); err != nil {
-		return nil, &meta.FileParseError{Source: err}
-	}
-	if !bytes.Equal(dsd[:4], dsdPreamble) {
-		return nil, &meta.FileParseError{Source: &meta.FakeTagError{}}
-	}
-	// Rust `verify_dsf` requires the declared chunk size to be 28
-	if binary.LittleEndian.Uint64(dsd[4:]) != 28 {
-		return nil, &meta.FileParseError{Source: errors.New(`file has invalid "DSD " chunk size`)}
-	}
-	totalFileSize := binary.LittleEndian.Uint64(dsd[12:])
-	metadataPtr := binary.LittleEndian.Uint64(dsd[20:])
-
-	var channels, sampleFreq, bitsPerSample, formatId, channelType, blockSize uint32
-	var sampleCount uint64
-	if parseOptions.ReadProperties {
-		// fmt chunk is required for properties
-		var fmtHdr [12]byte
-		if _, err := io.ReadFull(reader, fmtHdr[:]); err != nil {
-			return nil, &meta.FileParseError{Source: err}
-		}
-		if !bytes.Equal(fmtHdr[:4], dsdFmtPreamble) {
-			return nil, &meta.FileParseError{Source: &meta.FakeTagError{}}
-		}
-		if binary.LittleEndian.Uint64(fmtHdr[4:]) != 52 {
-			return nil, &meta.FileParseError{Source: &meta.FakeTagError{}}
-		}
-		// fmt body: version(4) format_id(4) channel_type(4) channel_num(4)
-		// sample_freq(4) bits_per_sample(4) sample_count(8) block_size(4) reserved(4)
-		var fb [40]byte
-		if _, err := io.ReadFull(reader, fb[:]); err != nil {
-			return nil, &meta.FileParseError{Source: err}
-		}
-		if binary.LittleEndian.Uint32(fb[0:]) != 1 {
-			return nil, &meta.FileParseError{Source: &meta.FakeTagError{}}
-		}
-		channels = binary.LittleEndian.Uint32(fb[12:])
-		if channels < 1 || channels > 6 {
-			return nil, &meta.FileParseError{Source: &meta.FakeTagError{}}
-		}
-		sampleFreq = binary.LittleEndian.Uint32(fb[16:])
-		bitsPerSample = binary.LittleEndian.Uint32(fb[20:])
-		sampleCount = binary.LittleEndian.Uint64(fb[24:])
-		formatId = binary.LittleEndian.Uint32(fb[4:])
-		channelType = binary.LittleEndian.Uint32(fb[8:])
-		blockSize = binary.LittleEndian.Uint32(fb[32:])
+	dsd, err := readDsdChunk(reader)
+	if err != nil {
+		return nil, dsfError(err)
 	}
 
 	if parseOptions.ReadProperties {
-		p := &file.Properties
-		p.FormatId = DsfFormatId(formatId)
-		// Rust: u8::try_from(channel_type) + ChannelMask::from_dsf_channel_type,
-		// erroring on >255 or unmapped values
-		if channelType > 255 {
-			return nil, &meta.FileParseError{Source: errors.New("unsupported channel type")}
-		}
-		p.ChannelMask = channelMaskFromDsfChannelType(channelType)
-		if p.ChannelMask.IsNone() {
-			return nil, &meta.FileParseError{Source: errors.New("unsupported channel type")}
-		}
-		p.SampleCount = sampleCount
-		p.BlockSize = blockSize
-		p.Channels = uint8(channels)
-		p.SampleRate = sampleFreq
-		p.BitDepth = uint8(bitsPerSample)
-		// Rust truncates bit_depth to u8 before the bitrate calculation
-		p.AudioBitrate = uint32(util.DivRound(uint64(channels)*uint64(sampleFreq)*uint64(p.BitDepth), 1000)) // #nosec G115 -- mirrors Rust `as u32` cast; truncation is intentional parity
-		if sampleFreq > 0 && sampleCount > 0 {
-			// Rust: (u128(sample_count) * 1000).div_round(u128(sample_rate))
-			millis := util.MulDivRound(sampleCount, 1000, uint64(sampleFreq))
-			p.Duration = util.DurationFromMillis(millis)
-			if millis > 0 {
-				// Rust uses the declared total_file_size, not the actual
-				// stream length
-				p.OverallBitrate = uint32(util.DivRound(util.SaturatingMul(totalFileSize, 8), millis)) // #nosec G115 -- mirrors Rust `as u32` cast; truncation is intentional parity
-			}
+		if err := readDsfProperties(reader, dsd.totalFileSize, &file.Properties); err != nil {
+			return nil, dsfError(err)
 		}
 	}
 
-	// ID3v2 tag at metadata pointer (usually EOF) — Rust seeks there
-	// unconditionally and runs find_id3v2 (which scans for the "ID3" magic).
-	if parseOptions.ReadTags && metadataPtr > 0 && metadataPtr < streamLen {
-		if _, err := reader.Seek(start+int64(metadataPtr), io.SeekStart); err != nil { // #nosec G115 -- metadataPtr < streamLen is checked above and streamLen derives from an int64 position, so it fits in int64
-			return nil, &meta.FileParseError{Source: err}
+	// ID3v2 tag at the metadata pointer (usually EOF). Rust seeks there and
+	// runs find_id3v2; a pointer at/after EOF simply finds no tag.
+	if parseOptions.ReadTags && dsd.metadataPtr > 0 && dsd.metadataPtr < streamLen {
+		if _, err := reader.Seek(start+int64(dsd.metadataPtr), io.SeekStart); err != nil { // #nosec G115 -- metadataPtr < streamLen is checked above and streamLen derives from an int64 position, so it fits in int64
+			return nil, dsfError(err)
 		}
 		located, err := id3v2.LocateId3v2(reader, true, parseOptions)
 		if err != nil {
-			return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
+			return nil, dsfError(&meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err})
 		}
 		if located != nil {
 			tag, err := located.Parse(parseOptions)
 			if err != nil {
-				return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
+				return nil, dsfError(&meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err})
 			}
 			file.ID3v2 = meta.Some(tag)
 		}
@@ -252,18 +340,11 @@ func dsfWriteId3v2Chunk(file meta.FileLike, encoded []byte) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
-	var dsd [28]byte
-	if _, err := io.ReadFull(file, dsd[:]); err != nil {
-		return &meta.FileEncodingError{Source: err}
+	dsd, err := readDsdChunk(file)
+	if err != nil {
+		return &meta.FileEncodingError{FileType: meta.FileTypeDsf, Source: dsfError(err)}
 	}
-	if !bytes.Equal(dsd[:4], dsdPreamble) {
-		return &meta.FileEncodingError{Source: &meta.FakeTagError{}}
-	}
-	if binary.LittleEndian.Uint64(dsd[4:]) != 28 {
-		return &meta.FileEncodingError{Source: errors.New(`file has invalid "DSD " chunk size`)}
-	}
-	totalFileSize := binary.LittleEndian.Uint64(dsd[12:])
-	metadataPtr := binary.LittleEndian.Uint64(dsd[20:])
+	totalFileSize, metadataPtr := dsd.totalFileSize, dsd.metadataPtr
 
 	end, err := file.Seek(0, io.SeekEnd)
 	if err != nil {
@@ -327,26 +408,6 @@ func dsfWriteId3v2Chunk(file meta.FileLike, encoded []byte) error {
 		return &meta.FileEncodingError{Source: err}
 	}
 	return nil
-}
-
-func channelMaskFromDsfChannelType(channelType uint32) meta.Option[meta.ChannelMask] {
-	switch channelType {
-	case 1:
-		return meta.Some(meta.ChannelMaskMono)
-	case 2:
-		return meta.Some(meta.ChannelMaskStereo)
-	case 3:
-		return meta.Some(meta.ChannelMaskLinearSurround)
-	case 4:
-		return meta.Some(meta.ChannelMaskFrontLeft | meta.ChannelMaskFrontRight | meta.ChannelMaskBackLeft | meta.ChannelMaskBackRight)
-	case 5:
-		return meta.Some(meta.ChannelMaskLinearSurround | meta.ChannelMaskLowFrequency)
-	case 6:
-		return meta.Some(meta.ChannelMaskLinearSurround | meta.ChannelMaskBackLeft | meta.ChannelMaskBackRight)
-	case 7:
-		return meta.Some(meta.ChannelMaskLinearSurround | meta.ChannelMaskLowFrequency | meta.ChannelMaskBackLeft | meta.ChannelMaskBackRight)
-	}
-	return meta.None[meta.ChannelMask]()
 }
 
 func init() {
