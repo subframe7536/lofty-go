@@ -187,7 +187,8 @@ most debugging:
 - **APE:** generic-Tag conversion routes `Cover Art` items through pictures,
   merges same-key text with NUL, merges Track/Disc pairs on write, and outputs
   items, then pairs, then pictures. After a leading APE tag Go keeps scanning
-  for the MAC header (Rust effectively errors).
+  for the MAC header (Rust effectively errors). On write, a leading APE tag is
+  detected and removed (Rust reads the preamble twice, so it never finds it).
 - **IFF:** after an invalid RIFF INFO FourCC Go seeks to the list end (Rust
   leaves the reader mid-list).
 - **Ogg:** `SaveFile` with no `VorbisComments` is a no-op. `MulDivRound`

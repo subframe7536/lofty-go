@@ -276,18 +276,16 @@ func (t *ApeTag) Insert(item meta.TagItem) error {
 	// trimmed and the value merges into the "N/T" field (Rust `set_number`).
 	switch item.Key() {
 	case meta.ItemKeyTrackNumber, meta.ItemKeyTrackTotal, meta.ItemKeyDiscNumber, meta.ItemKeyDiscTotal:
-		if text, ok := item.Value().IntoString(); ok {
-			if n, err := strconv.ParseUint(strings.TrimSpace(text), 10, 32); err == nil {
-				switch item.Key() {
-				case meta.ItemKeyTrackNumber:
-					t.SetTrack(uint32(n))
-				case meta.ItemKeyTrackTotal:
-					t.SetTrackTotal(uint32(n))
-				case meta.ItemKeyDiscNumber:
-					t.SetDisk(uint32(n))
-				case meta.ItemKeyDiscTotal:
-					t.SetDiskTotal(uint32(n))
-				}
+		if n, ok := apeSetNumber(item); ok {
+			switch item.Key() {
+			case meta.ItemKeyTrackNumber:
+				t.SetTrack(n)
+			case meta.ItemKeyTrackTotal:
+				t.SetTrackTotal(n)
+			case meta.ItemKeyDiscNumber:
+				t.SetDisk(n)
+			case meta.ItemKeyDiscTotal:
+				t.SetDiskTotal(n)
 			}
 		}
 		return nil
@@ -335,6 +333,16 @@ func (t *ApeTag) Insert(item meta.TagItem) error {
 	return nil
 }
 
+// apeSetNumber mirrors Rust `set_number`: only [meta.ItemValueText] values
+// are considered, trimmed, and parsed like `str::parse::<u32>`.
+func apeSetNumber(item meta.TagItem) (uint32, bool) {
+	text, ok := item.Value().Text()
+	if !ok {
+		return 0, false
+	}
+	return rustParseU32(strings.TrimSpace(text))
+}
+
 // Remove deletes all items with the key (case-insensitive), mirroring Rust's
 // `ApeTag::remove`.
 func (t *ApeTag) Remove(key string) {
@@ -356,10 +364,11 @@ func (t *ApeTag) Clear() { t.items = nil }
 // Len returns the number of items.
 func (t *ApeTag) Len() int { return len(t.items) }
 
-// GetText returns the text value for a key (case-insensitive).
+// GetText returns the text value for a key (case-insensitive). Like Rust's
+// accessors, only [meta.ItemValueText] items count; locators do not.
 func (t *ApeTag) GetText(key string) (string, bool) {
 	if item, ok := t.Item(key); ok {
-		return item.Value.IntoString()
+		return item.Value.Text()
 	}
 	return "", false
 }
@@ -621,8 +630,10 @@ func (t *ApeTag) SplitTag() (*ApeTag, *meta.Tag) {
 			case meta.ItemKeyDiscNumber, meta.ItemKeyDiscTotal:
 				curKey, totKey = meta.ItemKeyDiscNumber, meta.ItemKeyDiscTotal
 			}
-			// "Track"/"Disc" items may hold "N/T" pairs; split them
-			if totKey != 0 {
+			// "Track"/"Disc" text items may hold "N/T" pairs; split them.
+			// Rust only matches `ItemValue::Text` here, so locators fall
+			// through to the generic path.
+			if totKey != 0 && item.Value.Kind() == meta.ItemValueKindText {
 				parts := strings.SplitN(text, "/", 2)
 				tag.PushUnchecked(meta.NewTagItem(curKey, meta.ItemValueText(parts[0])))
 				if len(parts) > 1 {
@@ -712,12 +723,8 @@ func (t *ApeTag) MergeTag(tag *meta.Tag) *ApeTag {
 			// overwrites via the setter, so the last parseable wins.
 			var n meta.Option[uint32]
 			for _, item := range tag.GetItems(key) {
-				text, ok := item.Value().IntoString()
-				if !ok {
-					continue
-				}
-				if parsed, err := strconv.ParseUint(strings.TrimSpace(text), 10, 32); err == nil {
-					n = meta.Some(uint32(parsed))
+				if parsed, ok := apeSetNumber(item); ok {
+					n = meta.Some(parsed)
 				}
 			}
 			return n
@@ -1383,9 +1390,17 @@ func apeReadProperties(data io.ReadSeeker, streamLen, fileLength uint64, parseMo
 		finalFrameBlocks = binary.LittleEndian.Uint32(header[22:])
 	}
 
-	if p.Channels < 1 || p.Channels > 32 || totalFrames == 0 {
+	// Rust `verify`: only these failures are mode dependent
+	var verifyErr string
+	switch {
+	case p.Channels < 1 || p.Channels > 32:
+		verifyErr = "file has an invalid channel count (must be between 1 and 32 inclusive)"
+	case totalFrames == 0:
+		verifyErr = "file contains no frames"
+	}
+	if verifyErr != "" {
 		if parseMode == meta.ParsingModeStrict {
-			return nil, &ApeParseError{Message: "file contains no frames or has an invalid channel count"}
+			return nil, &ApeParseError{Message: verifyErr}
 		}
 		return p, nil
 	}
