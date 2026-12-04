@@ -207,6 +207,14 @@ var mpcSampleRates = [8]uint32{44100, 48000, 37800, 32000, 0, 0, 0, 0}
 
 // MusepackFileReadFrom reads a [MusepackFile] from a reader.
 func MusepackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*MusepackFile, error) {
+	file, err := musepackFileReadFrom(reader, parseOptions)
+	if err != nil {
+		return nil, meta.WithFileType(err, meta.FileTypeMpc)
+	}
+	return file, nil
+}
+
+func musepackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*MusepackFile, error) {
 	var file MusepackFile
 	start, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -225,7 +233,7 @@ func MusepackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) 
 	// ID3v2 at the start (Rust musepack/read.rs: find_id3v2 with read_tags).
 	res, err := id3v2.LocateId3v2(reader, parseOptions.ReadTags, parseOptions)
 	if err != nil {
-		return nil, &meta.FileParseError{Source: err}
+		return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 	}
 	if res != nil {
 		// Rust: stream_length.checked_sub(header.full_tag_size())
@@ -294,7 +302,8 @@ func MusepackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) 
 		file.streamVersion = MpcStreamVersionSv4to6
 	}
 	if isSV8 {
-		p.Version = 8
+		// Rust's SV8 `version()` is the Stream Header's stream_version, which
+		// stays 0 when no SH packet is read.
 		// SV8: "MPCK" + SH packet: [2B key "SH"][varint size][data]
 		// Scan packets; stream_length accumulates each packet's content
 		// length (size field minus key and size bytes) until SE or EOF.
