@@ -169,12 +169,12 @@ func FlacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Fl
 	// leaves the reader at the end of the whole tag (footer included).
 	res, err := id3v2.LocateId3v2(reader, parseOptions.ReadTags, parseOptions)
 	if err != nil {
-		return nil, &meta.FileParseError{Source: err}
+		return nil, flacFileError(&meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err})
 	}
 	if res != nil && parseOptions.ReadTags {
 		t, err := res.Parse(parseOptions)
 		if err != nil {
-			return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
+			return nil, flacFileError(&meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err})
 		}
 		file.ID3v2 = meta.Some(t)
 	}
@@ -218,7 +218,7 @@ func FlacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Fl
 			}
 			t, err := vorbis.ParseVorbisComments(block.content, parseOptions)
 			if err != nil {
-				return nil, &meta.FileParseError{Source: &vorbis.VorbisCommentsParseError{Source: err}}
+				return nil, flacFileError(&meta.TagParseError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err})
 			}
 			vc = t
 		case block.ty == blockIDPicture && parseOptions.ReadCoverArt:
