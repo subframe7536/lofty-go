@@ -102,7 +102,7 @@ func id3v1TryParseYear(input []byte, parseMode meta.ParsingMode) (meta.Option[ui
 	numDigits, year := util.AsciiNumber(input)
 	if numDigits != 4 {
 		if parseMode == meta.ParsingModeStrict {
-			return meta.None[uint16](), &Id3v1ParseError{Message: "year contains non-digit characters"}
+			return meta.None[uint16](), &Id3v1ParseError{Message: "expected 4 digit year field"}
 		}
 		return meta.None[uint16](), nil
 	}
@@ -210,7 +210,7 @@ func (t *Id3v1Tag) Contains(key meta.ItemKey) bool {
 		return t.Artist.IsSome()
 	case meta.ItemKeyAlbumTitle:
 		return t.Album.IsSome()
-	case meta.ItemKeyYear, meta.ItemKeyRecordingDate:
+	case meta.ItemKeyYear:
 		return t.Year.IsSome()
 	case meta.ItemKeyComment:
 		return t.Comment.IsSome()
@@ -255,11 +255,10 @@ func (t *Id3v1Tag) Track() (uint32, bool) {
 	return 0, false
 }
 
-// SetTrack sets the track number (ignoring values outside 0..255, matching Rust).
+// SetTrack sets the track number, truncating to a byte like Rust's
+// `value as u8`.
 func (t *Id3v1Tag) SetTrack(value uint32) {
-	if value <= 255 {
-		t.TrackNumber = meta.Some(uint8(value))
-	}
+	t.TrackNumber = meta.Some(uint8(value)) // #nosec G115 -- mirrors Rust `value as u8`; truncation is intentional parity
 }
 
 // RemoveTrack clears the track number.
