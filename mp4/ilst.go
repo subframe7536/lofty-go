@@ -1145,13 +1145,12 @@ func mp4ParseFreeform(reader io.ReadSeeker, atom *mp4BoxHeader, atomEnd int64, m
 	return FreeformIdent(values[0], values[1]), nil
 }
 
-// firstText returns the text of the atom's first UTF8/UTF16 data value.
+// firstText returns the atom's first data value when it is UTF8/UTF16 text.
+// Like Rust's accessors (`atom.data().next()`), later values are not searched.
 func (l *Ilst) firstText(ident AtomIdent) (string, bool) {
-	if a := l.Get(ident); a != nil {
-		for _, d := range a.Data {
-			if d.Kind == AtomDataUTF8 || d.Kind == AtomDataUTF16 {
-				return d.Text, true
-			}
+	if a := l.Get(ident); a != nil && len(a.Data) > 0 {
+		if d := a.Data[0]; d.Kind == AtomDataUTF8 || d.Kind == AtomDataUTF16 {
+			return d.Text, true
 		}
 	}
 	return "", false
@@ -1321,14 +1320,11 @@ func (l *Ilst) SetDate(v meta.Timestamp) { l.setText("©day", v.String()) }
 // RemoveDate removes the "©day" atom.
 func (l *Ilst) RemoveDate() { l.Remove(FourccIdent("©day")) }
 
-// GetFlag returns a bool atom's value.
+// GetFlag returns a bool atom's value. Like Rust's `get_flag`, only the
+// atom's first data value is considered.
 func (l *Ilst) GetFlag(ident AtomIdent) (bool, bool) {
-	if a := l.Get(ident); a != nil {
-		for _, d := range a.Data {
-			if d.Kind == AtomDataBool {
-				return d.Bool, true
-			}
-		}
+	if a := l.Get(ident); a != nil && len(a.Data) > 0 && a.Data[0].Kind == AtomDataBool {
+		return a.Data[0].Bool, true
 	}
 	return false, false
 }
