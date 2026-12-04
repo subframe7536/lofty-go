@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/subframe7536/lofty-go/id3v1"
@@ -673,13 +672,7 @@ func (t *Id3v2Tag) RemoveComment() {
 
 // parseU32 parses like Rust's `str::parse::<u32>`: an optional leading '+' is
 // accepted, whitespace and signs otherwise are not.
-func parseU32(s string) (uint32, bool) {
-	if len(s) > 1 && s[0] == '+' {
-		s = s[1:]
-	}
-	n, err := strconv.ParseUint(s, 10, 32)
-	return uint32(n), err == nil
-}
+func parseU32(s string) (uint32, bool) { return util.U32FromString(s) }
 
 // splitNumPairLoose is the accessor-side pair split (Rust
 // `Id3v2Tag::split_num_pair`): split on NUL and '/', keep the first two

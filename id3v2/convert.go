@@ -2,7 +2,6 @@ package id3v2
 
 import (
 	"bytes"
-	"strconv"
 	"strings"
 
 	meta "github.com/subframe7536/lofty-go/internal/meta"
@@ -515,9 +514,11 @@ func langFromXxx(s string) meta.Lang {
 	return l
 }
 
+// advisoryRatingFromStr mirrors Rust's `parse::<u8>()` (a leading '+' is
+// accepted) followed by `AdvisoryRating::try_from`.
 func advisoryRatingFromStr(s string) (uint8, bool) {
-	n, err := strconv.ParseUint(s, 10, 8)
-	if err != nil {
+	n, ok := util.U32FromString(s)
+	if !ok || n > 0xFF {
 		return 0, false
 	}
 	return util.AdvisoryRatingFromU8(uint8(n))

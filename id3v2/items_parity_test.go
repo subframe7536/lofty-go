@@ -40,3 +40,13 @@ func TestGenreIndexRejectsMinusSign(t *testing.T) {
 		t.Fatalf("id3v23GenreValue(-0) = %q, want -0", got)
 	}
 }
+
+// ParentalAdvisory is parsed with Rust's `parse::<u8>`, which accepts '+'.
+func TestParentalAdvisoryAcceptsPlusSign(t *testing.T) {
+	if n, ok := advisoryRatingFromStr("+1"); !ok || n != 1 {
+		t.Fatalf("advisoryRatingFromStr(+1) = %d, %v; want 1", n, ok)
+	}
+	if _, ok := advisoryRatingFromStr("-1"); ok {
+		t.Fatal("advisoryRatingFromStr(-1) must fail")
+	}
+}
