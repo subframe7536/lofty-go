@@ -2,6 +2,7 @@ package lofty_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	. "github.com/subframe7536/lofty-go"
@@ -396,6 +397,16 @@ func readNoTags(t *testing.T, asset string) *TaggedFile {
 	tf, err := p.Read()
 	if err != nil {
 		t.Fatalf("read failed: %v", err)
+	}
+	// Rust `no_tag_test`: Ogg formats *require* a comment packet, so they
+	// always carry a VorbisComments tag, which must be empty.
+	if strings.HasSuffix(asset, ".opus") || strings.HasSuffix(asset, ".ogg") || strings.HasSuffix(asset, ".spx") {
+		for _, tag := range tf.Tags() {
+			if tag.Len() != 0 {
+				t.Fatalf("expected an empty tag, got %d items", tag.Len())
+			}
+		}
+		return tf
 	}
 	if len(tf.Tags()) != 0 {
 		t.Fatalf("expected no tags, got %d", len(tf.Tags()))

@@ -395,7 +395,7 @@ func oggReadTaggedAs(reader io.ReadSeeker, parseOptions meta.ParseOptions, fType
 		}
 		t, err := vorbis.ParseVorbisComments(comment[len(commentSig):], parseOptions)
 		if err != nil {
-			return nil, nil, headerErr(&vorbis.VorbisCommentsParseError{Source: err})
+			return nil, nil, headerErr(&meta.TagParseError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err})
 		}
 		vc = t
 	}
@@ -993,13 +993,23 @@ func (f *OggSpeexFile) RemoveFromPath(path string, t meta.TagType) error {
 	return meta.RemoveTagFromPath(path, t)
 }
 
+// oggTagOrDefault mirrors Rust's `file_information.0.unwrap_or_default()`:
+// the comment packet is mandatory, so Ogg files always carry a
+// VorbisComments tag — an empty one when tags were not read.
+func oggTagOrDefault(vc *vorbis.VorbisCommentsTag) *vorbis.VorbisCommentsTag {
+	if vc == nil {
+		return vorbis.NewVorbisCommentsTag()
+	}
+	return vc
+}
+
 // OggVorbisFileReadFrom reads an [OggVorbisFile].
 func OggVorbisFileReadFrom(reader io.ReadSeeker, po meta.ParseOptions) (*OggVorbisFile, error) {
 	props, vc, err := oggReadTaggedAs(reader, po, meta.FileTypeVorbis)
 	if err != nil {
 		return nil, err
 	}
-	return &OggVorbisFile{Properties: *props, VorbisComments: util.OptionFromPtr(vc)}, nil
+	return &OggVorbisFile{Properties: *props, VorbisComments: meta.Some(oggTagOrDefault(vc))}, nil
 }
 
 // OggOpusFileReadFrom reads an [OggOpusFile].
@@ -1008,7 +1018,7 @@ func OggOpusFileReadFrom(reader io.ReadSeeker, po meta.ParseOptions) (*OggOpusFi
 	if err != nil {
 		return nil, err
 	}
-	return &OggOpusFile{Properties: *props, VorbisComments: util.OptionFromPtr(vc)}, nil
+	return &OggOpusFile{Properties: *props, VorbisComments: meta.Some(oggTagOrDefault(vc))}, nil
 }
 
 // OggSpeexFileReadFrom reads an [OggSpeexFile].
@@ -1017,7 +1027,7 @@ func OggSpeexFileReadFrom(reader io.ReadSeeker, po meta.ParseOptions) (*OggSpeex
 	if err != nil {
 		return nil, err
 	}
-	return &OggSpeexFile{Properties: *props, VorbisComments: util.OptionFromPtr(vc)}, nil
+	return &OggSpeexFile{Properties: *props, VorbisComments: meta.Some(oggTagOrDefault(vc))}, nil
 }
 
 func init() {
@@ -1027,10 +1037,7 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
-			var tags []*meta.Tag
-			if vc != nil {
-				tags = append(tags, vc.Tag())
-			}
+			tags := []*meta.Tag{oggTagOrDefault(vc).Tag()}
 			return meta.NewTaggedFile(ft, tags, props.FileProperties()), nil
 		})
 		meta.RegisterFormatWriter(ft, func(file *meta.VerifiedFile, tag *meta.Tag, writeOptions meta.WriteOptions) error {
