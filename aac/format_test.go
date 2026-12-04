@@ -9,6 +9,28 @@ import (
 	meta "github.com/subframe7536/lofty-go/internal/meta"
 )
 
+// An undersized frame must not end the search in non-strict mode: Rust's
+// find_next_frame resumes scanning after its header and finds the real frames.
+func TestUndersizedADTSFrameBeforeValidFrames(t *testing.T) {
+	short := []byte{0xFF, 0xF1, 0x50, 0x80, 0x00, 0x00, 0xFC}
+	// AAC-LC, 44.1kHz, stereo, frame length 16 (7-byte header + 9 payload)
+	valid := append([]byte{0xFF, 0xF1, 0x50, 0x80, 0x02, 0x1F, 0xFC}, make([]byte, 9)...)
+	data := append([]byte(nil), short...)
+	for range 3 {
+		data = append(data, valid...)
+	}
+
+	po := meta.NewParseOptions()
+	po.ReadTags = false
+	f, err := AacFileReadFrom(bytes.NewReader(data), po)
+	if err != nil {
+		t.Fatalf("relaxed read: %v", err)
+	}
+	if f.Properties.SampleRate != 44100 || f.Properties.Channels != 2 {
+		t.Fatalf("properties = %+v", f.Properties)
+	}
+}
+
 // Regression test for upstream lofty-rs ec142091 (issue #783):
 // ADTS frames whose declared length is shorter than their header (7 or 9 bytes)
 // must never infinite-loop, must be skipped in non-strict mode, and must fail

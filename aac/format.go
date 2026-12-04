@@ -139,7 +139,10 @@ func findNextFrame(reader io.ReadSeeker, parseMode meta.ParsingMode) (*adtsHeade
 			return nil, 0, err
 		}
 		if h == nil {
-			return nil, 0, nil
+			// Undersized frame (non-strict): resume the sync search right
+			// after its 7-byte header, like Rust's `pos = stream_position()`.
+			pos = abs + 7
+			continue
 		}
 		headerLen := int64(7)
 		if h.hasCRC {
@@ -229,13 +232,15 @@ func AacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 					return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 				}
 				if existing, ok := file.ID3v2.Get(); ok {
-					// Duplicate tags have their frames appended (issue #87)
+					// Duplicate tags have their frames appended (issue #87).
+					// Rust `continue`s here, so a duplicate tag's footer is
+					// neither skipped nor subtracted from the stream length.
 					for _, fr := range t.Frames.Frames() {
 						existing.Frames.Insert(fr)
 					}
-				} else {
-					file.ID3v2 = meta.Some(t)
+					continue
 				}
+				file.ID3v2 = meta.Some(t)
 			} else if _, err := reader.Seek(int64(header.Size-header.ExtendedSize), io.SeekCurrent); err != nil {
 				// Rust leaves the content unskipped here and relies on frame
 				// validation to step over it; skipping it is equivalent
