@@ -3,6 +3,7 @@ package iff
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"strings"
@@ -411,11 +412,9 @@ func (t *AiffTextTag) Comment() (string, bool) {
 // SetComment replaces annotations with a single value (matching Rust `AiffTextChunks::set_comment`).
 func (t *AiffTextTag) SetComment(value string) { t.Annotations = []string{value} }
 
-// RemoveComment clears all annotations and comments.
-func (t *AiffTextTag) RemoveComment() {
-	t.Annotations = nil
-	t.Comments = nil
-}
+// RemoveComment clears the annotations (`ANNO`). Like Rust's
+// `AiffTextChunks::remove_comment`, `COMT` comments are kept.
+func (t *AiffTextTag) RemoveComment() { t.Annotations = nil }
 
 func (t *AiffTextTag) clone() *AiffTextTag {
 	if t == nil {
@@ -1642,8 +1641,27 @@ type AiffFile struct {
 	ID3v2      meta.Option[*id3v2.Id3v2Tag]
 }
 
+// iffTagFileType fills in the file type of a [meta.FileParseError] that was
+// built without one, mirroring Rust's `From<AiffParseError>`/
+// `From<WavParseError> for FileParseError`, which always set it.
+func iffTagFileType(err error, fileType meta.FileType) error {
+	var fpe *meta.FileParseError
+	if errors.As(err, &fpe) && fpe.FileType == (meta.FileType{}) {
+		fpe.FileType = fileType
+	}
+	return err
+}
+
 // AiffFileReadFrom reads an [AiffFile] from a reader.
 func AiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*AiffFile, error) {
+	file, err := aiffFileReadFrom(reader, parseOptions)
+	if err != nil {
+		return nil, iffTagFileType(err, meta.FileTypeAiff)
+	}
+	return file, nil
+}
+
+func aiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*AiffFile, error) {
 	var file AiffFile
 	start, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -1706,7 +1724,7 @@ func AiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Ai
 					text = &AiffTextTag{}
 				}
 				if err := aiffParseComt(reader, int64(size), text, parseOptions); err != nil {
-					return nil, &meta.FileParseError{Source: err}
+					return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeAiffText, HasTagType: true, Source: err}}
 				}
 			}
 		case bytes.Equal(fcc[:], aiffNameChunk) && parseOptions.ReadTags && (text == nil || text.Name.IsNone()):
@@ -1771,7 +1789,7 @@ func AiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Ai
 
 	if parseOptions.ReadProperties {
 		if comm == nil {
-			return nil, &meta.FileParseError{Source: &IffParseError{Message: "AIFF file is missing a COMM chunk"}}
+			return nil, &meta.FileParseError{Source: &IffParseError{Message: `file does not contain an "COMM" chunk`}}
 		}
 		if ssndSize == 0 {
 			return nil, &meta.FileParseError{Source: &IffParseError{Message: "file does not contain an \"SSND\" chunk"}}
@@ -2077,7 +2095,8 @@ func aiffWriteTextChunks(file meta.FileLike, tag *AiffTextTag, writeOptions meta
 		return &meta.FileEncodingError{Source: err}
 	}
 	if !bytes.Equal(hdr[:4], formPreamble) || (!bytes.Equal(hdr[8:12], aiffPreamble) && !bytes.Equal(hdr[8:12], aifcPreamble)) {
-		return &meta.FileEncodingError{Source: &meta.FakeTagError{}}
+		// Rust `verify_aiff`: an UnknownFormatError mapped through FileParseError
+		return &meta.FileEncodingError{FileType: meta.FileTypeAiff, Source: &meta.FileParseError{FileType: meta.FileTypeAiff, Source: &meta.UnknownFormatError{}}}
 	}
 
 	streamEnd, err := file.Seek(0, io.SeekEnd)
@@ -2135,7 +2154,7 @@ func aiffWriteTextChunks(file meta.FileLike, tag *AiffTextTag, writeOptions meta
 		}
 	}
 	if commEnd == 0 {
-		return &meta.FileEncodingError{Source: &IffParseError{Message: `file is missing a "COMM" chunk`}}
+		return &meta.FileEncodingError{FileType: meta.FileTypeAiff, Source: &meta.FileParseError{FileType: meta.FileTypeAiff, Source: &IffParseError{Message: `file does not contain an "COMM" chunk`}}}
 	}
 	encoded, err := aiffTextChunkBytes(tag)
 	if err != nil {
