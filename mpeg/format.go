@@ -562,6 +562,14 @@ type MpegFile struct {
 
 // MpegFileReadFrom reads an [MpegFile] from a reader.
 func MpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*MpegFile, error) {
+	file, err := mpegFileReadFrom(reader, parseOptions)
+	if err != nil {
+		return nil, meta.WithFileType(err, meta.FileTypeMpeg)
+	}
+	return file, nil
+}
+
+func mpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*MpegFile, error) {
 	var file MpegFile
 	var firstFrameOffset uint64
 	var firstHeader *mpegHeader
@@ -609,13 +617,14 @@ func MpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp
 					return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 				}
 				if existing, ok := file.ID3v2.Get(); ok {
-					// Merge duplicate tags; frames in later tags replace earlier ones
+					// Merge duplicate tags (issue #87). Rust `continue`s here,
+					// so a duplicate tag's footer is not skipped.
 					for _, fr := range tag.Frames.Frames() {
 						existing.Frames.Insert(fr)
 					}
-				} else {
-					file.ID3v2 = meta.Some(tag)
+					continue
 				}
+				file.ID3v2 = meta.Some(tag)
 			} else {
 				// The extended header has already been consumed by the header
 				// parse; `Size` counts it, so skip only the remainder (Rust
@@ -696,13 +705,6 @@ func MpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp
 		break
 	}
 
-	if firstHeader == nil {
-		if parseOptions.ReadProperties {
-			return nil, &meta.FileParseError{Source: &MpegParseError{Message: "no MPEG frames found"}}
-		}
-		// No frames and no properties: still collect trailing tags below.
-	}
-
 	// Find the end of the stream: skip ID3v1/Lyrics3/APE at the end
 	streamEnd, err := reader.Seek(0, io.SeekEnd)
 	if err != nil {
@@ -768,6 +770,11 @@ func MpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp
 
 	var properties *MpegProperties
 	if parseOptions.ReadProperties {
+		// Rust checks this only after the trailing tags were read.
+		if firstHeader == nil {
+			// The search for sync bits was unsuccessful
+			return nil, &meta.FileParseError{Source: &MpegParseError{Message: "file contains an invalid frame"}}
+		}
 		if _, err := reader.Seek(int64(firstFrameOffset), io.SeekStart); err != nil {
 			return nil, &meta.FileParseError{Source: err}
 		}
