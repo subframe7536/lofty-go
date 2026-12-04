@@ -77,6 +77,7 @@ func main() {
 		"RegisterTagDumper":         true,
 		"RegisterConcreteTagWriter": true,
 		"WriteConcreteTag":          true,
+		"WithFileType":              true,
 	}
 
 	for _, p := range pkgs {

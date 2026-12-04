@@ -440,7 +440,6 @@ const (
 	ItemKeySetSubtitle                                          = meta.ItemKeySetSubtitle
 	ItemKeyShowName                                             = meta.ItemKeyShowName
 	ItemKeyContentGroup                                         = meta.ItemKeyContentGroup
-	ItemKeyAppleId3v2ContentGroup                               = meta.ItemKeyAppleId3v2ContentGroup
 	ItemKeyTrackTitle                                           = meta.ItemKeyTrackTitle
 	ItemKeyTrackSubtitle                                        = meta.ItemKeyTrackSubtitle
 	ItemKeyOriginalAlbumTitle                                   = meta.ItemKeyOriginalAlbumTitle
@@ -545,6 +544,7 @@ const (
 	ItemKeyLyrics                                               = meta.ItemKeyLyrics
 	ItemKeyUnsyncLyrics                                         = meta.ItemKeyUnsyncLyrics
 	ItemKeyAppleXid                                             = meta.ItemKeyAppleXid
+	ItemKeyAppleId3v2ContentGroup                               = meta.ItemKeyAppleId3v2ContentGroup
 	ItemKeyUnknown                                              = meta.ItemKeyUnknown
 	TagSupportUnsupported                                       = meta.TagSupportUnsupported
 	TagSupportReadOnly                                          = meta.TagSupportReadOnly
@@ -1267,6 +1267,10 @@ func TrimEndNulls(text string) string {
 
 func AsciiNumber(input []byte) (int, uint64) {
 	return util.AsciiNumber(input)
+}
+
+func EscapeASCII(b []byte) string {
+	return util.EscapeASCII(b)
 }
 
 func TryParseTimestamp(input string) Option[Timestamp] {

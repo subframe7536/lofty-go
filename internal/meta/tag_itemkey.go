@@ -11,9 +11,6 @@ const (
 	ItemKeySetSubtitle
 	ItemKeyShowName
 	ItemKeyContentGroup
-	// AppleId3v2ContentGroup is the Apple alternative to [ItemKeyContentGroup] stored
-	// in a "GRP1" frame rather than "TIT1".
-	ItemKeyAppleId3v2ContentGroup
 	ItemKeyTrackTitle
 	ItemKeyTrackSubtitle
 
@@ -154,6 +151,9 @@ const (
 
 	// Vendor-specific
 	ItemKeyAppleXid
+	// ItemKeyAppleId3v2ContentGroup is the Apple alternative to [ItemKeyContentGroup]
+	// stored in a "GRP1" frame rather than "TIT1". Declared last, like Rust.
+	ItemKeyAppleId3v2ContentGroup
 
 	// ItemKeyUnknown is a Go-only sentinel for an item whose format-specific
 	// key has no [ItemKey] variant (see [ItemKeyOrUnknown]). Rust's `ItemKey`
@@ -721,7 +721,7 @@ func (k ItemKey) MapKey(tagType TagType) (string, bool) {
 // itemKeyVariantName returns the CamelCase name of the variant for Display.
 func itemKeyVariantName(k ItemKey) string {
 	names := [...]string{
-		"AlbumTitle", "SetSubtitle", "ShowName", "ContentGroup", "AppleId3v2ContentGroup",
+		"AlbumTitle", "SetSubtitle", "ShowName", "ContentGroup",
 		"TrackTitle", "TrackSubtitle", "OriginalAlbumTitle", "OriginalArtist", "OriginalLyricist",
 		"AlbumTitleSortOrder", "AlbumArtistSortOrder", "TrackTitleSortOrder", "TrackArtistSortOrder",
 		"ShowNameSortOrder", "ComposerSortOrder", "AlbumArtist", "AlbumArtists", "TrackArtist",
@@ -743,7 +743,7 @@ func itemKeyVariantName(k ItemKey) string {
 		"InitialKey", "Color", "Mood", "Bpm", "IntegerBpm", "CopyrightMessage", "License",
 		"PodcastDescription", "PodcastSeriesCategory", "PodcastUrl", "PodcastGlobalUniqueId",
 		"PodcastKeywords", "Comment", "Description", "Language", "Script", "Lyrics",
-		"UnsyncLyrics", "AppleXid", "Unknown",
+		"UnsyncLyrics", "AppleXid", "AppleId3v2ContentGroup", "Unknown",
 	}
 	if int(k) < len(names) {
 		return names[k]
