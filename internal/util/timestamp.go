@@ -151,7 +151,8 @@ func (e *TimestampParseError) Error() string {
 	case TimestampParseErrorContainsSpaces:
 		return "timestamp contains spaces"
 	case TimestampParseErrorUnexpectedChar:
-		return fmt.Sprintf("unexpected character %q", e.Char)
+		// Rust formats the char verbatim (`'{}'`), without Go-style escaping
+		return fmt.Sprintf("unexpected character '%c'", e.Char)
 	case TimestampParseErrorFieldTooLarge:
 		return fmt.Sprintf("field '%s' exceeds its limits", e.Field)
 	case TimestampParseErrorIo:
