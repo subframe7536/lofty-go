@@ -524,7 +524,6 @@ func mp4ReadProperties(reader io.ReadSeeker, traks []*mp4BoxHeader, fileLen uint
 	for _, mdia := range traks {
 		mdhd, minf = nil, nil
 		isAudio := false
-		var cbErr error
 		walkErr := mp4Children(reader, mdia, parseOptions.ParsingMode, func(c *mp4BoxHeader) bool {
 			switch string(c.name[:]) {
 			case "mdhd":
@@ -543,9 +542,6 @@ func mp4ReadProperties(reader io.ReadSeeker, traks []*mp4BoxHeader, fileLen uint
 			}
 			return true
 		})
-		if cbErr != nil {
-			return &Mp4ParseError{Source: cbErr}
-		}
 		if walkErr != nil {
 			return &Mp4ParseError{Source: walkErr}
 		}

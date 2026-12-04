@@ -38,12 +38,23 @@ golangci-lint run ./...
 golangci-lint fmt ./...                 # auto-fix formatting + imports (gofumpt is stricter than gofmt)
 staticcheck ./...                       # or `go run honnef.co/go/tools/cmd/staticcheck@latest ./...`
 govulncheck ./...                       # or `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`
-gopls check <file.go>                   # LSP diagnostics on edited files (./*.go for root facade)
+gopls check **/*.go                     # LSP diagnostics on edited files
 ```
 
 Deep-audit tools (ad-hoc via `go run`):
-- `go run github.com/securego/gosec/v2/cmd/gosec@latest ./...` — security scan. Every finding has been audited: intentional exceptions carry `// #nosec Gxxx -- <reason>` (respected by default; do NOT pass `-nosec`, it *disables* suppression) — keep gosec at 0 issues.
+
+- `go run github.com/securego/gosec/v2/cmd/gosec@latest ./...` — security scan. Every finding has been audited: intentional exceptions carry `// #nosec Gxxx -- <reason>` (respected by default; do NOT pass `-nosec`, it _disables_ suppression) — keep gosec at 0 issues.
 - `go run golang.org/x/tools/cmd/deadcode@latest -test ./...` — unused-code scan (note: library repo has no app `main()`, so review exported-API hits carefully).
+
+### Check & release
+
+```bash
+go run ./scripts/task check                # every gate above + facade drift + tests; no side effects
+go run ./scripts/task release v0.2.0       # preflight + check, then empty release commit, annotated tag, atomic push
+```
+
+`release` must run on a clean `main` that contains `origin/main`. Pushing the tag
+triggers `.github/workflows/release.yml` (CI → GitHub Release → proxy warm-up).
 
 ### Docs, modernization & refactoring
 
@@ -81,17 +92,17 @@ The repo follows the Go-idiomatic `image`-style layout: a root facade plus
 public format packages over internal shared layers. The public API is
 unchanged — `lofty.X` resolves through generated aliases.
 
-| Path | Rust counterpart | Contents |
-|---|---|---|
-| `internal/util` | `util/{alloc,io,text}.rs`, `config/` | `Option[T]`, Global/Parse/WriteOptions, error types, alloc limits, FileLike/Splice, text codecs, synchsafe/frame-sync helpers |
-| `internal/meta` | `tag/`, `file/`, `probe.rs`, `resolve.rs` | `Tag`/`TagItem`/`ItemKey`, `TaggedFile`, `FileType`, `Probe`, format/tag registries, read/write dispatch, `verifiedFile`. Internal tests are `package meta`; ported facade-level tests of `Tag`/`Picture`/resolvers are `package meta_test` alongside them — they must NOT import `lofty`, `mpeg` or `flac`, because `helpers_test.go` init-registers stub readers/writers for MPEG+FLAC and the real registrations would panic on the duplicate |
-| `internal/tagpos` | — | ID3v1 tail-locator shared by `id3v1`/`lyrics3`/`mpeg` (breaks the id3v1↔lyrics3 cycle) |
-| `internal/testutil` | — | fixture path resolution + shared test helpers; tests live in the package whose internals they exercise |
-| `id3v1`, `id3v2`, `vorbis`, `lyrics3` | `id3/v1`, `id3/v2`, `ogg/tag`, `id3/lyrics3` | tag implementations (`id3v2` is a native port: `tag.go` tag+header, `read.go`/`write.go` frame walk+serialize, `frame.go`/`framelist.go`/`items*.go` typed frames, `convert.go` generic-Tag split/merge) |
-| `ape`, `ogg`, `flac`, `mp4`, `iff`, `mpeg`, `dsf`, `wavpack`, `mpc`, `aac` | `<format>/` | file readers/writers; `mp4` includes `Ilst`/`Atom`/`AtomData` |
-| root (`package lofty`) | — | **pure facade**: `facade_gen.go` re-exports every moved public symbol (regenerate with `go run ./scripts/facadegen`); no test files at root |
-| `tests/` (`package lofty_test`) | Rust `tests/` | black-box integration tests: file read/write dispatch, TagLib corpus, fuzz/bench. Dot-imports the facade so ported call sites stay unqualified; `shim_util_test.go` holds internal bridges |
-| `*_test.go` | Rust `tests/` + `src/**/tests.rs` | ported test cases, distributed to their owning package; format-specific ports are external `<pkg>_test` files dot-importing the facade (e.g. `id3v2/id3v2_header_test.go`) |
+| Path                                                                       | Rust counterpart                             | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `internal/util`                                                            | `util/{alloc,io,text}.rs`, `config/`         | `Option[T]`, Global/Parse/WriteOptions, error types, alloc limits, FileLike/Splice, text codecs, synchsafe/frame-sync helpers                                                                                                                                                                                                                                                                                                                    |
+| `internal/meta`                                                            | `tag/`, `file/`, `probe.rs`, `resolve.rs`    | `Tag`/`TagItem`/`ItemKey`, `TaggedFile`, `FileType`, `Probe`, format/tag registries, read/write dispatch, `verifiedFile`. Internal tests are `package meta`; ported facade-level tests of `Tag`/`Picture`/resolvers are `package meta_test` alongside them — they must NOT import `lofty`, `mpeg` or `flac`, because `helpers_test.go` init-registers stub readers/writers for MPEG+FLAC and the real registrations would panic on the duplicate |
+| `internal/tagpos`                                                          | —                                            | ID3v1 tail-locator shared by `id3v1`/`lyrics3`/`mpeg` (breaks the id3v1↔lyrics3 cycle)                                                                                                                                                                                                                                                                                                                                                           |
+| `internal/testutil`                                                        | —                                            | fixture path resolution + shared test helpers; tests live in the package whose internals they exercise                                                                                                                                                                                                                                                                                                                                           |
+| `id3v1`, `id3v2`, `vorbis`, `lyrics3`                                      | `id3/v1`, `id3/v2`, `ogg/tag`, `id3/lyrics3` | tag implementations (`id3v2` is a native port: `tag.go` tag+header, `read.go`/`write.go` frame walk+serialize, `frame.go`/`framelist.go`/`items*.go` typed frames, `convert.go` generic-Tag split/merge)                                                                                                                                                                                                                                         |
+| `ape`, `ogg`, `flac`, `mp4`, `iff`, `mpeg`, `dsf`, `wavpack`, `mpc`, `aac` | `<format>/`                                  | file readers/writers; `mp4` includes `Ilst`/`Atom`/`AtomData`                                                                                                                                                                                                                                                                                                                                                                                    |
+| root (`package lofty`)                                                     | —                                            | **pure facade**: `facade_gen.go` re-exports every moved public symbol (regenerate with `go run ./scripts/facadegen`); no test files at root                                                                                                                                                                                                                                                                                                      |
+| `tests/` (`package lofty_test`)                                            | Rust `tests/`                                | black-box integration tests: file read/write dispatch, TagLib corpus, fuzz/bench. Dot-imports the facade so ported call sites stay unqualified; `shim_util_test.go` holds internal bridges                                                                                                                                                                                                                                                       |
+| `*_test.go`                                                                | Rust `tests/` + `src/**/tests.rs`            | ported test cases, distributed to their owning package; format-specific ports are external `<pkg>_test` files dot-importing the facade (e.g. `id3v2/id3v2_header_test.go`)                                                                                                                                                                                                                                                                       |
 
 Dependency rule: `internal/util` ← `internal/meta` ← format packages ← root
 facade. Format packages never import the root; they register themselves in

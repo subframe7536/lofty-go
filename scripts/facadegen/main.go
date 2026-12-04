@@ -247,7 +247,8 @@ func main() {
 	var full strings.Builder
 	for _, list := range [][]entry{types, consts, vars_, funcs} {
 		for _, e := range list {
-			full.WriteString(e.code + "\n")
+			full.WriteString(e.code)
+			full.WriteByte('\n')
 		}
 	}
 
@@ -299,7 +300,7 @@ func main() {
 	out.WriteString(")\n")
 
 	emit := func(title string, list []entry, block string) {
-		out.WriteString("\n// --- " + title + " ---\n\n")
+		fmt.Fprintf(&out, "\n// --- %s ---\n\n", title)
 		byPkg := map[string][]entry{}
 		var order []string
 		for _, e := range list {
@@ -309,16 +310,16 @@ func main() {
 			byPkg[e.pkg] = append(byPkg[e.pkg], e)
 		}
 		for _, k := range order {
-			out.WriteString("// from " + k + "\n")
+			fmt.Fprintf(&out, "// from %s\n", k)
 			if block == "" {
 				for _, e := range byPkg[k] {
-					out.WriteString(e.code + "\n\n")
+					fmt.Fprintf(&out, "%s\n\n", e.code)
 				}
 				continue
 			}
-			out.WriteString(block + " (\n")
+			fmt.Fprintf(&out, "%s (\n", block)
 			for _, e := range byPkg[k] {
-				out.WriteString("\t" + strings.TrimPrefix(e.code, block+" ") + "\n")
+				fmt.Fprintf(&out, "\t%s\n", strings.TrimPrefix(e.code, block+" "))
 			}
 			out.WriteString(")\n")
 		}
