@@ -945,7 +945,7 @@ func ParseIlst(reader io.ReadSeeker, end int64, parseOptions meta.ParseOptions) 
 					mt = meta.MimeTypeBmp
 				default:
 					if parseOptions.ParsingMode == meta.ParsingModeStrict {
-						return nil, &Mp4ParseError{Message: "unknown covr data type"}
+						return nil, &Mp4ParseError{Message: "unknown data type"}
 					}
 					// Rust discards the whole atom on an unknown covr type. It has
 					// already consumed every `data` child, so skip the rest of the
@@ -1096,7 +1096,10 @@ func parseBEInt(b []byte, signed bool) (int32, error) {
 	case 4:
 		v = int32(binary.BigEndian.Uint32(b)) // #nosec G115 -- intentional bit reinterpretation of a fixed-width big-endian integer, mirroring Rust's i32::from_be_bytes in parse_int
 	default:
-		return 0, &Mp4ParseError{Message: `unexpected atom size for type "BE integer"`}
+		if signed {
+			return 0, &Mp4ParseError{Message: `unexpected atom size for type "BE signed integer"`}
+		}
+		return 0, &Mp4ParseError{Message: `unexpected atom size for type "BE unsigned integer"`}
 	}
 	return v, nil
 }

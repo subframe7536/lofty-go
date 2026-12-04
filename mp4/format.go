@@ -679,7 +679,7 @@ func mp4ReadProperties(reader io.ReadSeeker, traks []*mp4BoxHeader, fileLen uint
 		if !found {
 			// Rust: `mdat_length` errors in strict mode, warns otherwise
 			if parseOptions.ParsingMode == meta.ParsingModeStrict {
-				return &Mp4ParseError{Message: "no \"mdat\" atom found"}
+				return &Mp4ParseError{Message: "file does not contain an \"mdat\" atom"}
 			}
 			return nil
 		}
@@ -752,7 +752,7 @@ func mp4ParseStsd(stsd []byte, mode meta.ParsingMode, p *Mp4Properties) error {
 			return &Mp4ParseError{Message: "extended atoms are not supported in `stsd`"}
 		}
 		if entry.name == [4]byte{'-', '-', '-', '-'} {
-			return &Mp4ParseError{Message: "unexpected freeform atom in `stsd`"}
+			return &Mp4ParseError{Message: "unexpected freeform atom"}
 		}
 		format := string(entry.name[:])
 		if _, err := r.Seek(8, io.SeekCurrent); err != nil {
