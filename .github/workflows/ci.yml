@@ -26,7 +26,9 @@ jobs:
       - run: go vet ./...
       - name: Facade drift check
         run: |
-          go run ./scripts/facadegen
+          # Silence the summary line: setup-go's problem matcher misreads
+          # "wrote facade_gen.go: ..." as a compiler error annotation.
+          go run ./scripts/facadegen > /dev/null
           git diff --exit-code -- facade_gen.go
       - uses: golangci/golangci-lint-action@v9
         with:
