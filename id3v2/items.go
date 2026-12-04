@@ -1617,7 +1617,7 @@ func parseAttachedPictureFrame(reader io.Reader, frameFlags FrameFlags, version 
 				mimeType = &m
 			default:
 				return nil, frameParseErrorMsg(meta.Some(FrameIdValid("APIC")),
-					"unexpected picture format \""+string(format[:])+"\"")
+					"unexpected picture format \""+util.EscapeASCII(format[:])+"\"")
 			}
 		} else {
 			mimeRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
@@ -1635,7 +1635,7 @@ func parseAttachedPictureFrame(reader io.Reader, frameFlags FrameFlags, version 
 		if _, err := io.ReadFull(reader, typeByte[:]); err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
-		picType := meta.PictureType(typeByte[0])
+		picType := meta.PictureTypeFromU8(typeByte[0])
 
 		descRes, err := decodeText(reader, textDecodeOpts(encoding, true))
 		if err != nil {
@@ -1668,17 +1668,14 @@ func parseAttachedPictureFrame(reader io.Reader, frameFlags FrameFlags, version 
 	return ret, nil
 }
 
-// setFrameErrID overwrites the frame ID on a parse/encoding error if unset.
+// setFrameErrID sets the frame ID on a parse/encoding error, mirroring
+// Rust's unconditional `FrameParseError::set_id`.
 func setFrameErrID(err error, id FrameId) error {
 	switch e := err.(type) {
 	case *FrameParseError:
-		if e.ID.IsNone() {
-			e.ID = meta.Some(id)
-		}
+		e.ID = meta.Some(id)
 	case *FrameEncodingError:
-		if e.ID.IsNone() {
-			e.ID = meta.Some(id)
-		}
+		e.ID = meta.Some(id)
 	}
 	return err
 }

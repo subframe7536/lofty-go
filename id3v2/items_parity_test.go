@@ -19,3 +19,13 @@ func TestExtendedTextFrameMissingBomMessage(t *testing.T) {
 		t.Fatalf("error = %v, want the missing-BOM message", err)
 	}
 }
+
+// The v2.2 picture format is escaped like Rust's `escape_ascii`.
+func TestAttachedPictureV22FormatMessage(t *testing.T) {
+	data := []byte{0, 'G', 'I', 0x01, 3, 0}
+	_, err := parseAttachedPictureFrame(bytes.NewReader(data), FrameFlags{}, id3v2Version2)
+	var fpe *FrameParseError
+	if !errors.As(err, &fpe) || fpe.Message != `unexpected picture format "GI\x01"` {
+		t.Fatalf("error = %v, want the escaped format", err)
+	}
+}
