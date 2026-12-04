@@ -173,7 +173,8 @@ most debugging:
 ## Intentional deviations from Rust (reviewed; do not "fix")
 
 - **Content sniffing:** `ReadFromPath` falls back to content detection when the
-  extension is unknown; Rust returns an error. Accounts for the differential
+  extension is unknown; Rust returns an error. Likewise `Probe.ReadBound`
+  guesses the type when none is set (Rust's `read_bound` errors). Accounts for the differential
   diffs on `empty_vorbis.oga`, `no-tags.3g2`, `id3v2/test.atxt`,
   `id3v2/test.geob`, `id3v2/trailing_nulls.id3v24`.
 - **ID3v2:** `verifyFrame` accepts OWNE/ETCO and the Go-only SYLT/GEOB/ATXT
