@@ -444,9 +444,10 @@ func parseExtendedTextFrame(reader io.Reader, frameFlags FrameFlags, version Id3
 				case [2]byte{0xFE, 0xFF}:
 					order = util.BigEndian
 				case [2]byte{0x00, 0x00}:
+					// Rust `TextDecodingError::utf16_missing_bom`
 					return nil, frameParseError(meta.None[FrameId](), &meta.TextDecodingError{
 						Encoding: util.TextEncodingUTF16,
-						Message:  "UTF-16 string has an invalid byte order mark",
+						Message:  "UTF-16 string has no byte order mark",
 					})
 				default:
 					return nil, frameParseError(meta.None[FrameId](), &meta.TextDecodingError{
