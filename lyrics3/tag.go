@@ -687,7 +687,7 @@ func (t *Lyrics3v2Tag) encode(writeOptions meta.WriteOptions) ([]byte, error) {
 	}
 	buf.Write(ind[:])
 
-	writeField := func(id string, maxSize int, content meta.Option[string]) error {
+	writeField := func(id, context string, maxSize int, content meta.Option[string]) error {
 		v, ok := filter(content)
 		if !ok {
 			return nil
@@ -696,7 +696,7 @@ func (t *Lyrics3v2Tag) encode(writeOptions meta.WriteOptions) ([]byte, error) {
 		buf.WriteString(id)
 		fmt.Fprintf(&buf, "%05d", contentLen)
 		enc, err := writeLatin1Field(v, maxSize, writeOptions,
-			&Lyrics3v2ParseError{Message: id + " contains invalid characters"})
+			&Lyrics3v2ParseError{Message: context + " contains invalid characters"})
 		if err != nil {
 			return &meta.TagEncodingError{TagType: meta.TagTypeLyrics3v2, HasTagType: true, Source: err}
 		}
@@ -704,19 +704,20 @@ func (t *Lyrics3v2Tag) encode(writeOptions meta.WriteOptions) ([]byte, error) {
 		return nil
 	}
 
+	// Contexts match Rust's `write_field` calls (used in error messages).
 	for _, f := range []struct {
-		id  string
-		max int
-		opt meta.Option[string]
+		id, context string
+		max         int
+		opt         meta.Option[string]
 	}{
-		{"LYR", lyrics3v2FieldMaxSize, t.Lyrics},
-		{"INF", lyrics3v2FieldMaxSize, t.Info},
-		{"AUT", lyrics3v2BasicMaxSize, t.Author},
-		{"EAL", lyrics3v2BasicMaxSize, t.ExtendedAlbumName},
-		{"EAR", lyrics3v2BasicMaxSize, t.ExtendedArtistName},
-		{"ETT", lyrics3v2BasicMaxSize, t.ExtendedTrackTitle},
+		{"LYR", "lyrics field", lyrics3v2FieldMaxSize, t.Lyrics},
+		{"INF", "info field", lyrics3v2FieldMaxSize, t.Info},
+		{"AUT", "author field", lyrics3v2BasicMaxSize, t.Author},
+		{"EAL", "album name", lyrics3v2BasicMaxSize, t.ExtendedAlbumName},
+		{"EAR", "artist name", lyrics3v2BasicMaxSize, t.ExtendedArtistName},
+		{"ETT", "track title", lyrics3v2BasicMaxSize, t.ExtendedTrackTitle},
 	} {
-		if err := writeField(f.id, f.max, f.opt); err != nil {
+		if err := writeField(f.id, f.context, f.max, f.opt); err != nil {
 			return nil, err
 		}
 	}
