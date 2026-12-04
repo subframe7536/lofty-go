@@ -51,10 +51,10 @@ func Splice(f FileLike, start, end uint64, replacement []byte) error {
 	fileLen := uint64(fileLen64)
 
 	if start > end {
-		return errors.New("lofty: range start exceeds range end")
+		return errors.New("range start exceeds range end")
 	}
 	if end > fileLen {
-		return errors.New("lofty: range extends beyond file length")
+		return errors.New("range extends beyond file length")
 	}
 
 	return replaceRange(f, fileLen, start, end, replacement)
