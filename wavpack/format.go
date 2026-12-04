@@ -64,6 +64,14 @@ type WavPackFile struct {
 
 // WavPackFileReadFrom reads a [WavPackFile] from a reader.
 func WavPackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*WavPackFile, error) {
+	file, err := wavPackFileReadFrom(reader, parseOptions)
+	if err != nil {
+		return nil, meta.WithFileType(err, meta.FileTypeWavPack)
+	}
+	return file, nil
+}
+
+func wavPackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*WavPackFile, error) {
 	var file WavPackFile
 	start, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -218,16 +226,23 @@ func wvReadProperties(reader io.ReadSeeker, streamLen, fileLen uint64, mode meta
 			}
 			break
 		}
+		// Rust `parse_wv_header` error kinds (only surfaced in strict mode)
 		if !bytes.Equal(hdr[:4], wvpkPreamble) {
 			if strict {
-				return &WavPackParseError{Message: "missing wvpk preamble"}
+				return &WavPackParseError{Source: &meta.UnknownFormatError{}}
 			}
 			break
 		}
 		blockSize := binary.LittleEndian.Uint32(hdr[4:])
-		if blockSize < 24 || blockSize > 1048576 {
+		if blockSize < 24 {
 			if strict {
-				return &WavPackParseError{Message: "invalid block size"}
+				return &WavPackParseError{Source: util.NewNotEnoughDataError(24)}
+			}
+			break
+		}
+		if blockSize > 1048576 {
+			if strict {
+				return &WavPackParseError{Source: &meta.TooMuchDataError{}}
 			}
 			break
 		}
@@ -341,7 +356,7 @@ func wvExtendedMetaInfo(content []byte, p *WavPackProperties, mode meta.ParsingM
 			continue
 		}
 		if size > len(content)-pos {
-			return &WavPackParseError{Message: "metadata block size exceeds remaining content"}
+			return &WavPackParseError{Source: &meta.SizeMismatchError{}}
 		}
 		if id&wvIDFlagOddSize != 0 {
 			size--
@@ -349,21 +364,21 @@ func wvExtendedMetaInfo(content []byte, p *WavPackProperties, mode meta.ParsingM
 		switch id & wvMetadataMask {
 		case wvIDNonStandardSampleRate:
 			if size < 3 {
-				return &WavPackParseError{Message: "invalid block size for non-standard sample rate"}
+				return &WavPackParseError{Message: "encountered an invalid block size for non-standard sample rate"}
 			}
 			p.SampleRate = uint32(content[pos]) | uint32(content[pos+1])<<8 | uint32(content[pos+2])<<16
 			pos += 3
 			size -= 3
 		case wvIDDSD:
 			if size <= 1 {
-				return &WavPackParseError{Message: "invalid DSD block size"}
+				return &WavPackParseError{Message: "encountered an invalid DSD block size"}
 			}
 			multiplier := content[pos]
 			pos++
 			size--
 			if multiplier > 30 {
 				if mode == meta.ParsingModeStrict {
-					return &WavPackParseError{Message: "invalid sample rate multiplier"}
+					return &WavPackParseError{Message: "encountered an invalid sample rate multiplier"}
 				}
 				return nil
 			}
@@ -418,7 +433,7 @@ func wvExtendedMetaInfo(content []byte, p *WavPackProperties, mode meta.ParsingM
 			p.ChannelMask = meta.Some(meta.ChannelMask(mask))
 		}
 		if size > len(content)-pos {
-			return &WavPackParseError{Message: "metadata block size exceeds remaining content"}
+			return &WavPackParseError{Source: &meta.SizeMismatchError{}}
 		}
 		pos += size
 		if id&wvIDFlagOddSize != 0 {
