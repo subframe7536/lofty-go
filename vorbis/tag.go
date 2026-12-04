@@ -716,12 +716,6 @@ func validVorbisCommentsKey(key string) bool {
 	return true
 }
 
-// asciiEscape renders a string like Rust's `escape_ascii`.
-func asciiEscape(s string) string {
-	q := strconv.QuoteToASCII(s)
-	return q[1 : len(q)-1]
-}
-
 // strictBase64Decode decodes like `data_encoding::BASE64`: padding is
 // required, trailing bits must be zero, and no characters (such as line
 // breaks, which Go's decoder silently skips) are ignored.
@@ -891,7 +885,7 @@ func ParseVorbisComments(content []byte, parseOptions meta.ParseOptions) (*Vorbi
 		default:
 			if !validVorbisCommentsKey(key) {
 				if parseOptions.ParsingMode == meta.ParsingModeStrict {
-					return nil, &VorbisCommentsParseError{Message: "invalid item key: " + asciiEscape(key)}
+					return nil, &VorbisCommentsParseError{Message: "invalid item key: " + util.EscapeASCII([]byte(key))}
 				}
 				continue
 			}
