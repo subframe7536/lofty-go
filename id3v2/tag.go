@@ -1036,8 +1036,9 @@ func parseId3Genre(genre string, preserveIndexes bool) string {
 	if len(genre) > 3 {
 		return genre
 	}
-	if id, err := util.Atoi(genre); err == nil && id >= 0 {
-		if id < len(id3v1.Id3v1Genres) && !preserveIndexes {
+	// Rust `genre.parse::<usize>()`: no '-' sign (so "-0" is not an index)
+	if id, ok := util.U32FromString(genre); ok {
+		if int(id) < len(id3v1.Id3v1Genres) && !preserveIndexes {
 			return id3v1.Id3v1Genres[id]
 		}
 		return genre
@@ -1080,10 +1081,10 @@ func id3v2GenresIter(value string, preserveIndexes bool) []string {
 	return out
 }
 
-// isU8Num reports whether s parses as a u8.
+// isU8Num reports whether s parses as a u8 (Rust `str::parse::<u8>`).
 func isU8Num(s string) bool {
-	n, err := util.Atoi(s)
-	return err == nil && n >= 0 && n <= 255
+	n, ok := util.U32FromString(s)
+	return ok && n <= 255
 }
 
 // id3v23GenreValue wraps TCON components in parentheses for ID3v2.3, which

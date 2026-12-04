@@ -29,3 +29,14 @@ func TestAttachedPictureV22FormatMessage(t *testing.T) {
 		t.Fatalf("error = %v, want the escaped format", err)
 	}
 }
+
+// Rust parses genre indexes with `parse::<usize>` / `parse::<u8>`, which
+// reject a '-' sign.
+func TestGenreIndexRejectsMinusSign(t *testing.T) {
+	if got := parseId3Genre("-0", false); got != "-0" {
+		t.Fatalf("parseId3Genre(-0) = %q, want -0", got)
+	}
+	if got := id3v23GenreValue("-0"); got != "-0" {
+		t.Fatalf("id3v23GenreValue(-0) = %q, want -0", got)
+	}
+}
