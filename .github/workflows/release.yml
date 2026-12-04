@@ -1,0 +1,38 @@
+name: Release
+
+# Go libraries are distributed by tag through the module proxy; this workflow
+# only gates the tag on CI, publishes a GitHub Release, and warms the proxy.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=(--verify-tag --generate-notes --title "$TAG")
+          # SemVer pre-release tags (v1.0.0-rc.1) are marked as pre-releases.
+          [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+          gh release create "$TAG" "${flags[@]}"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Warm Go module proxy
+        env:
+          GOPROXY: https://proxy.golang.org
+        run: go list -m "github.com/${GITHUB_REPOSITORY}@${GITHUB_REF_NAME}"

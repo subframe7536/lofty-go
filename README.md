@@ -132,3 +132,8 @@ commands, layout rules, port-parity gotchas — live in
 Upstream: <https://github.com/Serial-ATA/lofty-rs> (vendored reference
 copy in `lofty-rs/`; test fixtures are reused from that tree, never
 copied).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option, same as lofty-rs.
