@@ -3,6 +3,7 @@ package util
 import (
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -527,4 +528,29 @@ func AsciiNumber(input []byte) (int, uint64) {
 		product = product*10 + uint64(c-'0')
 	}
 	return numDigits, product
+}
+
+// EscapeASCII mirrors Rust's `<[u8]>::escape_ascii` display.
+func EscapeASCII(b []byte) string {
+	var sb strings.Builder
+	for _, c := range b {
+		switch c {
+		case '\t':
+			sb.WriteString(`\t`)
+		case '\r':
+			sb.WriteString(`\r`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\\', '\'', '"':
+			sb.WriteByte('\\')
+			sb.WriteByte(c)
+		default:
+			if c >= 0x20 && c < 0x7F {
+				sb.WriteByte(c)
+			} else {
+				fmt.Fprintf(&sb, "\\x%02x", c)
+			}
+		}
+	}
+	return sb.String()
 }

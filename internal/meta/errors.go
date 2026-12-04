@@ -29,6 +29,18 @@ func (e *FileParseError) Error() string {
 
 func (e *FileParseError) Unwrap() error { return e.Source }
 
+// WithFileType fills in the file type of a [FileParseError] found in err's
+// chain that was built without one, mirroring Rust's format-specific
+// `From<XxxParseError> for FileParseError` impls, which always set it.
+// err is returned unchanged otherwise.
+func WithFileType(err error, fileType FileType) error {
+	var fpe *FileParseError
+	if errors.As(err, &fpe) && fpe.FileType == (FileType{}) {
+		fpe.FileType = fileType
+	}
+	return err
+}
+
 // FileEncodingError is returned when writing a file fails.
 type FileEncodingError struct {
 	// FileType is the type of the file that failed to write.

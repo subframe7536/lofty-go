@@ -3,7 +3,6 @@ package iff
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"io"
 	"math"
 	"strings"
@@ -597,7 +596,7 @@ type WavFile struct {
 func WavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*WavFile, error) {
 	file, err := wavFileReadFrom(reader, parseOptions)
 	if err != nil {
-		return nil, iffTagFileType(err, meta.FileTypeWav)
+		return nil, meta.WithFileType(err, meta.FileTypeWav)
 	}
 	return file, nil
 }
@@ -1652,22 +1651,11 @@ type AiffFile struct {
 	ID3v2      meta.Option[*id3v2.Id3v2Tag]
 }
 
-// iffTagFileType fills in the file type of a [meta.FileParseError] that was
-// built without one, mirroring Rust's `From<AiffParseError>`/
-// `From<WavParseError> for FileParseError`, which always set it.
-func iffTagFileType(err error, fileType meta.FileType) error {
-	var fpe *meta.FileParseError
-	if errors.As(err, &fpe) && fpe.FileType == (meta.FileType{}) {
-		fpe.FileType = fileType
-	}
-	return err
-}
-
 // AiffFileReadFrom reads an [AiffFile] from a reader.
 func AiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*AiffFile, error) {
 	file, err := aiffFileReadFrom(reader, parseOptions)
 	if err != nil {
-		return nil, iffTagFileType(err, meta.FileTypeAiff)
+		return nil, meta.WithFileType(err, meta.FileTypeAiff)
 	}
 	return file, nil
 }

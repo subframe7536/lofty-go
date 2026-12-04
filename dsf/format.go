@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/subframe7536/lofty-go/id3v2"
@@ -114,31 +113,6 @@ func readDsdChunk(r io.Reader) (dsdChunk, error) {
 	return d, nil
 }
 
-// escapeASCII mirrors Rust's `<[u8]>::escape_ascii` display.
-func escapeASCII(b []byte) string {
-	var sb strings.Builder
-	for _, c := range b {
-		switch c {
-		case '\t':
-			sb.WriteString(`\t`)
-		case '\r':
-			sb.WriteString(`\r`)
-		case '\n':
-			sb.WriteString(`\n`)
-		case '\\', '\'', '"':
-			sb.WriteByte('\\')
-			sb.WriteByte(c)
-		default:
-			if c >= 0x20 && c < 0x7F {
-				sb.WriteByte(c)
-			} else {
-				fmt.Fprintf(&sb, "\\x%02x", c)
-			}
-		}
-	}
-	return sb.String()
-}
-
 // readDsfProperties mirrors Rust `dsf::properties::read_properties`: the
 // fmt chunk is validated field by field in on-disk order.
 func readDsfProperties(r io.Reader, totalFileSize uint64, p *DsfProperties) error {
@@ -147,7 +121,7 @@ func readDsfProperties(r io.Reader, totalFileSize uint64, p *DsfProperties) erro
 		return err
 	}
 	if string(c.id[:]) != "fmt " {
-		return fmt.Errorf("expected fmt chunk, found: %s", escapeASCII(c.id[:]))
+		return fmt.Errorf("expected fmt chunk, found: %s", util.EscapeASCII(c.id[:]))
 	}
 	if c.size != 52 {
 		return fmt.Errorf("expected fmt chunk size of 52, found: %d", c.size)

@@ -161,7 +161,7 @@ func mp4ReadBoxBound(reader io.ReadSeeker, avail uint64, mode meta.ParsingMode) 
 			// Unrecoverable; seek to end like Rust
 			_, _ = reader.Seek(0, io.SeekEnd)
 			if mode == meta.ParsingModeStrict {
-				return nil, &Mp4ParseError{Message: "atom ident contains invalid characters"}
+				return nil, &Mp4ParseError{Message: "atom ident '" + util.EscapeASCII(hdr[4:]) + "' contains invalid characters"}
 			}
 			return nil, nil
 		}
@@ -318,6 +318,14 @@ var mp4Genres = func() []string {
 
 // Mp4FileReadFrom reads an [Mp4File] from a reader.
 func Mp4FileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp4File, error) {
+	file, err := mp4FileReadFrom(reader, parseOptions)
+	if err != nil {
+		return nil, meta.WithFileType(err, meta.FileTypeMp4)
+	}
+	return file, nil
+}
+
+func mp4FileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp4File, error) {
 	var file Mp4File
 	start, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -455,7 +463,8 @@ func Mp4FileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp4
 			// errors and merges the atoms of additional `ilst` atoms.
 			t, err := mp4WalkUdta(mr, boxEnd, parseOptions)
 			if err != nil {
-				return nil, &meta.FileParseError{Source: err}
+				// Rust: `ilst_from_udta(...).map_err(TagParseError::from)`
+				return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeMp4Ilst, HasTagType: true, Source: err}}
 			}
 			if t == nil {
 				break
