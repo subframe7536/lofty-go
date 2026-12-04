@@ -595,6 +595,14 @@ type WavFile struct {
 
 // WavFileReadFrom reads a [WavFile] from a reader.
 func WavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*WavFile, error) {
+	file, err := wavFileReadFrom(reader, parseOptions)
+	if err != nil {
+		return nil, iffTagFileType(err, meta.FileTypeWav)
+	}
+	return file, nil
+}
+
+func wavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*WavFile, error) {
 	var file WavFile
 	start, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -957,7 +965,9 @@ func parseRiffInfoList(reader io.ReadSeeker, size int64, parseOptions meta.Parse
 		}
 		fcc, szU32, ok, herr := iffReadChunkHeader(reader, binary.LittleEndian, remaining, parseOptions.ParsingMode)
 		if herr != nil {
-			return nil, &meta.FileParseError{Source: herr}
+			// Rust: the locked `Chunks::next` error maps through
+			// RiffInfoListParseError into TagParseError.
+			return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeRiffInfo, HasTagType: true, Source: herr}}
 		}
 		if !ok {
 			break
@@ -1081,7 +1091,8 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 		return &meta.FileEncodingError{Source: err}
 	}
 	if !bytes.Equal(hdr[:4], riffPreamble) || !bytes.Equal(hdr[8:12], wavePreamble) {
-		return &meta.FileEncodingError{Source: &meta.FakeTagError{}}
+		// Rust `verify_wav`: an UnknownFormatError mapped through FileParseError
+		return &meta.FileEncodingError{FileType: meta.FileTypeWav, Source: &meta.FileParseError{FileType: meta.FileTypeWav, Source: &meta.UnknownFormatError{}}}
 	}
 	// Rust bounds the scan by the declared RIFF size and errors when the
 	// file is shorter than declared.

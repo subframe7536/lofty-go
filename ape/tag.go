@@ -139,17 +139,6 @@ func saturatingAdd32(a, b uint32) uint32 {
 	return a + b
 }
 
-// rustParseU32 mirrors Rust's `str::parse::<u32>`: an optional single leading
-// '+', then ASCII digits only.
-func rustParseU32(s string) (uint32, bool) {
-	s = strings.TrimPrefix(s, "+")
-	n, err := strconv.ParseUint(s, 10, 32)
-	if err != nil {
-		return 0, false
-	}
-	return uint32(n), true
-}
-
 // ApeItem is a single item in an [ApeTag].
 type ApeItem struct {
 	ReadOnly bool
@@ -340,7 +329,7 @@ func apeSetNumber(item meta.TagItem) (uint32, bool) {
 	if !ok {
 		return 0, false
 	}
-	return rustParseU32(strings.TrimSpace(text))
+	return util.U32FromString(strings.TrimSpace(text))
 }
 
 // Remove deletes all items with the key (case-insensitive), mirroring Rust's
@@ -436,7 +425,7 @@ func (t *ApeTag) splitNumPair(key string) (meta.Option[uint32], meta.Option[uint
 	// are skipped, and the first two parsable ones are (number, total).
 	var num, total meta.Option[uint32]
 	for _, part := range strings.Split(text, "/") {
-		n, ok := rustParseU32(part)
+		n, ok := util.U32FromString(part)
 		if !ok {
 			continue
 		}
