@@ -1147,7 +1147,7 @@ func dffEncodeComt(comments []DffComment) ([]byte, error) {
 	buf.Write(make([]byte, 8)) // placeholder for 64-bit size
 	var u16 [2]byte
 	var u32 [4]byte
-	binary.BigEndian.PutUint16(u16[:], uint16(len(comments)))
+	binary.BigEndian.PutUint16(u16[:], uint16(len(comments))) // #nosec G115 -- guarded by len(comments) <= math.MaxUint16 above
 	buf.Write(u16[:])
 
 	for _, c := range comments {
@@ -1172,7 +1172,7 @@ func dffEncodeComt(comments []DffComment) ([]byte, error) {
 		if len(c.Text) > math.MaxUint32 {
 			return nil, &meta.TooMuchDataError{}
 		}
-		count := uint32(len(c.Text))
+		count := uint32(len(c.Text)) // #nosec G115 -- guarded by len(c.Text) <= math.MaxUint32 above
 		binary.BigEndian.PutUint32(u32[:], count)
 		buf.Write(u32[:])
 		buf.WriteString(c.Text)
@@ -1182,7 +1182,7 @@ func dffEncodeComt(comments []DffComment) ([]byte, error) {
 	}
 
 	out := buf.Bytes()
-	payloadSize := uint64(len(out) - iffChunkHeader64Size)
+	payloadSize := uint64(len(out) - iffChunkHeader64Size) // #nosec G115 -- out has 12-byte header plus >= 2-byte count, so len(out) >= iffChunkHeader64Size
 	binary.BigEndian.PutUint64(out[4:12], payloadSize)
 	return out, nil
 }
@@ -1192,7 +1192,7 @@ func dffEncodeMasterInfoItems(artist, title meta.Option[string]) ([]byte, error)
 		if len(value) > math.MaxUint32 {
 			return &meta.TooMuchDataError{}
 		}
-		count := uint32(len(value))
+		count := uint32(len(value)) // #nosec G115 -- guarded by len(value) <= math.MaxUint32 above
 		chunkSize := uint64(count) + 4
 		buf.WriteString(id)
 		var sz [8]byte
