@@ -723,6 +723,15 @@ func (t *ApeTag) MergeTag(tag *meta.Tag) *ApeTag {
 			continue
 		}
 		key, _ := pair[0].MapKey(meta.TagTypeApe)
+		if n.IsNone() || tot.IsNone() {
+			existN, existTot := t.splitNumPair(key)
+			if n.IsNone() {
+				n = existN
+			}
+			if tot.IsNone() {
+				tot = existTot
+			}
+		}
 		t.insertNumberPair(key, n, tot)
 	}
 	for _, pic := range tag.Pictures() {
