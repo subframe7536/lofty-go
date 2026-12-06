@@ -519,6 +519,11 @@ func aiffParseComt(reader io.ReadSeeker, size int64, text *AiffTextTag, parseOpt
 		if err != nil {
 			return &AiffTextChunksParseError{Source: err}
 		}
+		text.Comments = append(text.Comments, AiffComment{
+			Timestamp: timestamp,
+			MarkerID:  markerID,
+			Text:      s,
+		})
 		if count%2 != 0 && i+1 < numComments {
 			var pad [1]byte
 			if _, err := io.ReadFull(bounded, pad[:]); err != nil {
@@ -533,11 +538,6 @@ func aiffParseComt(reader io.ReadSeeker, size int64, text *AiffTextTag, parseOpt
 				return nil
 			}
 		}
-		text.Comments = append(text.Comments, AiffComment{
-			Timestamp: timestamp,
-			MarkerID:  markerID,
-			Text:      s,
-		})
 	}
 	return nil
 }
@@ -815,7 +815,7 @@ func iffReadChunkHeader(reader io.Reader, order binary.ByteOrder, remaining int6
 		return fcc, 0, false, &IffParseError{Source: rerr}
 	}
 	size = order.Uint32(sb[:])
-	if int64(size) > remaining {
+	if int64(size) > remaining-8 {
 		if mode == meta.ParsingModeStrict {
 			return fcc, size, false, &meta.SizeMismatchError{}
 		}
@@ -1133,13 +1133,13 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 			break
 		}
 		size := binary.LittleEndian.Uint32(ch[4:])
+		remaining -= 8
 		if int64(size) > remaining {
 			if writeOptions.ParseOptions.ParsingMode == meta.ParsingModeStrict {
 				return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
 			}
 			break
 		}
-		remaining -= 8
 		if bytes.Equal(ch[:4], listPreamble) {
 			if size < 4 {
 				return &meta.FileEncodingError{Source: &IffParseError{Source: io.ErrUnexpectedEOF}}
@@ -1494,7 +1494,7 @@ func iffFindExistingId3v2Chunk(file meta.FileLike, fileLen int64, order iffByteO
 	if _, err := file.Seek(firstChunkLen, io.SeekStart); err != nil {
 		return ctx, err
 	}
-	total := ctx.streamLength - 8
+	total := max(ctx.streamLength-firstChunkLen, 0)
 	remaining := total
 	for remaining >= 8 {
 		chunkStart := firstChunkLen + (total - remaining)
@@ -2130,7 +2130,7 @@ func aiffWriteTextChunks(file meta.FileLike, tag *AiffTextTag, writeOptions meta
 			break
 		}
 		size := binary.BigEndian.Uint32(ch[4:])
-		if int64(size) > remaining {
+		if int64(size) > remaining-8 {
 			if writeOptions.ParseOptions.ParsingMode == meta.ParsingModeStrict {
 				return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
 			}
