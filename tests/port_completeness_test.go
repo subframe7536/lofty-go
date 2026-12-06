@@ -172,7 +172,7 @@ func TestPictureFormatId3v24Apic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apic, err := id3v2.ParseAttachedPictureFrame(bytes.NewReader(buf), id3v2.FrameFlags{}, Id3v2Version4)
+	apic, err := id3v2.ParseAttachedPictureFrame(bytes.NewReader(buf), ParsingModeStrict, id3v2.FrameFlags{}, Id3v2Version4)
 	if err != nil {
 		t.Fatalf("ParseAttachedPictureFrame v4: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestPictureFormatId3v22Pic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pic, err := id3v2.ParseAttachedPictureFrame(bytes.NewReader(buf), id3v2.FrameFlags{}, Id3v2Version2)
+	pic, err := id3v2.ParseAttachedPictureFrame(bytes.NewReader(buf), ParsingModeStrict, id3v2.FrameFlags{}, Id3v2Version2)
 	if err != nil {
 		t.Fatalf("ParseAttachedPictureFrame v2: %v", err)
 	}

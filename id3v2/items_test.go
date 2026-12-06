@@ -38,7 +38,7 @@ func TestAtxtDecodeEncode(t *testing.T) {
 		"foo bar baz",
 		fullTestMp3(t),
 	)
-	parsed, err := ParseAudioTextFrame(id3v2ItemAsset(t, "test.atxt"), FrameFlags{})
+	parsed, err := ParseAudioTextFrame(id3v2ItemAsset(t, "test.atxt"), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestGeobDecodeEncode(t *testing.T) {
 		meta.Some("Test Asset"),
 		fullTestMp3(t),
 	)
-	parsed, err := ParseGeneralEncapsulatedObject(id3v2ItemAsset(t, "test.geob"), FrameFlags{})
+	parsed, err := ParseGeneralEncapsulatedObject(id3v2ItemAsset(t, "test.geob"), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestTiplDecodeEncode(t *testing.T) {
 		return f
 	}
 
-	parsed, err := parseKeyValueFrame(bytes.NewReader(id3v2ItemAsset(t, "test.tipl")), FrameIdValid("TIPL"), FrameFlags{}, id3v2Version4)
+	parsed, err := parseKeyValueFrame(bytes.NewReader(id3v2ItemAsset(t, "test.tipl")), meta.ParsingModeStrict, FrameIdValid("TIPL"), FrameFlags{}, id3v2Version4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestTiplDecodeEncode(t *testing.T) {
 		t.Fatal("latin1 encoded bytes mismatch")
 	}
 
-	parsed16, err := parseKeyValueFrame(bytes.NewReader(id3v2ItemAsset(t, "test_utf16.tipl")), FrameIdValid("TIPL"), FrameFlags{}, id3v2Version4)
+	parsed16, err := parseKeyValueFrame(bytes.NewReader(id3v2ItemAsset(t, "test_utf16.tipl")), meta.ParsingModeStrict, FrameIdValid("TIPL"), FrameFlags{}, id3v2Version4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestTiplDecodeEncode(t *testing.T) {
 
 // ownership_frame.rs::owne_decode / owne_encode
 func TestOwneDecodeEncode(t *testing.T) {
-	parsed, err := parseOwnershipFrame(bytes.NewReader(id3v2ItemAsset(t, "test.owne")), FrameFlags{})
+	parsed, err := parseOwnershipFrame(bytes.NewReader(id3v2ItemAsset(t, "test.owne")), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestWritePopm(t *testing.T) {
 
 // private_frame.rs::priv_decode / priv_encode
 func TestPrivDecodeEncode(t *testing.T) {
-	parsed, err := parsePrivateFrame(bytes.NewReader(id3v2ItemAsset(t, "test.priv")), FrameFlags{})
+	parsed, err := parsePrivateFrame(bytes.NewReader(id3v2ItemAsset(t, "test.priv")), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestRva2DecodeEncode(t *testing.T) {
 		ChannelTypeFrontLeft:    {ChannelType: ChannelTypeFrontLeft, VolumeAdjustment: 21, BitsRepresentingPeak: 0, PeakVolume: meta.None[[]byte]()},
 		ChannelTypeSubwoofer:    {ChannelType: ChannelTypeSubwoofer, VolumeAdjustment: 30, BitsRepresentingPeak: 11, PeakVolume: meta.Some([]byte{0xFF, 0x07})},
 	})
-	parsed, err := parseRelativeVolumeAdjustmentFrame(bytes.NewReader(id3v2ItemAsset(t, "test.rva2")), FrameFlags{}, meta.ParsingModeStrict)
+	parsed, err := parseRelativeVolumeAdjustmentFrame(bytes.NewReader(id3v2ItemAsset(t, "test.rva2")), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestSyltDecodeEncode(t *testing.T) {
 		}
 	}
 
-	parsed, err := ParseSynchronizedTextFrame(id3v2ItemAsset(t, "test.sylt"), FrameFlags{})
+	parsed, err := ParseSynchronizedTextFrame(id3v2ItemAsset(t, "test.sylt"), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestSyltDecodeEncode(t *testing.T) {
 		t.Fatal("latin1 encoded bytes mismatch")
 	}
 
-	parsed16, err := ParseSynchronizedTextFrame(id3v2ItemAsset(t, "test_utf16.sylt"), FrameFlags{})
+	parsed16, err := ParseSynchronizedTextFrame(id3v2ItemAsset(t, "test_utf16.sylt"), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,10 +445,10 @@ func TestIssue204InvalidUfid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseUniqueFileIdentifierFrame(bytes.NewReader(b), FrameFlags{}, meta.ParsingModeStrict); err == nil {
+	if _, err := parseUniqueFileIdentifierFrame(bytes.NewReader(b), meta.ParsingModeStrict, FrameFlags{}); err == nil {
 		t.Fatal("strict should fail on empty owner")
 	}
-	if _, err := parseUniqueFileIdentifierFrame(bytes.NewReader(b), FrameFlags{}, meta.ParsingModeBestAttempt); err != nil {
+	if _, err := parseUniqueFileIdentifierFrame(bytes.NewReader(b), meta.ParsingModeBestAttempt, FrameFlags{}); err != nil {
 		t.Fatalf("best-attempt should tolerate empty owner: %v", err)
 	}
 }
@@ -482,7 +482,7 @@ func TestNumberPairWhitespace(t *testing.T) {
 func TestId3v2FuzzRegressionUnreachable1(t *testing.T) {
 	data := []byte{1, 0, 0, 0}
 	ver := NewId3v2Tag().OriginalVersion()
-	_, _ = parseExtendedTextFrame(bytes.NewReader(data), FrameFlags{}, ver)
+	_, _ = parseExtendedTextFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{}, ver)
 }
 
 func TestId3v2FuzzRegressionOverflow1(t *testing.T) {
@@ -491,5 +491,5 @@ func TestId3v2FuzzRegressionOverflow1(t *testing.T) {
 		50, 5, 5, 5, 26, 5, 5, 25, 6, 6, 25, 26, 246, 25, 25, 129, 6, 151, 3, 252, 56, 0, 53, 56,
 		55, 52,
 	}
-	_, _ = parseRelativeVolumeAdjustmentFrame(bytes.NewReader(data), FrameFlags{}, meta.ParsingModeBestAttempt)
+	_, _ = parseRelativeVolumeAdjustmentFrame(bytes.NewReader(data), meta.ParsingModeBestAttempt, FrameFlags{})
 }

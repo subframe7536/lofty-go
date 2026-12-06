@@ -175,7 +175,7 @@ func handleTagSplit(tag *meta.Tag, frame Frame) bool {
 		if f.Owner != musicBrainzUfidOwner {
 			return retained
 		}
-		res, err := decodeText(bytes.NewReader(f.Identifier), textDecodeOpts(util.TextEncodingLatin1, false))
+		res, err := decodeText(bytes.NewReader(f.Identifier), textDecodeOpts(meta.ParsingModeStrict, util.TextEncodingLatin1, false))
 		if err != nil {
 			return retained
 		}

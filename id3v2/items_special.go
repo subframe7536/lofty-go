@@ -171,7 +171,7 @@ func (f *SynchronizedTextFrame) cloneFrame() Frame {
 
 // ParseSynchronizedTextFrame reads a [SynchronizedTextFrame] from SYLT frame
 // content bytes.
-func ParseSynchronizedTextFrame(data []byte, frameFlags FrameFlags) (*SynchronizedTextFrame, error) {
+func ParseSynchronizedTextFrame(data []byte, parseMode meta.ParsingMode, frameFlags FrameFlags) (*SynchronizedTextFrame, error) {
 	ret, err := func() (*SynchronizedTextFrame, error) {
 		if len(data) < 7 {
 			return nil, frameParseUndersized(FrameIdValid("SYLT"))
@@ -197,7 +197,7 @@ func ParseSynchronizedTextFrame(data []byte, frameFlags FrameFlags) (*Synchroniz
 		}
 
 		cursor := bytes.NewReader(data[6:])
-		descRes, err := decodeText(cursor, textDecodeOpts(encoding, true))
+		descRes, err := decodeText(cursor, textDecodeOpts(parseMode, encoding, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -227,7 +227,7 @@ func ParseSynchronizedTextFrame(data []byte, frameFlags FrameFlags) (*Synchroniz
 				}
 			} else {
 				var res util.DecodeTextResult
-				res, err = decodeText(cursor, textDecodeOpts(encoding, true))
+				res, err = decodeText(cursor, textDecodeOpts(parseMode, encoding, true))
 				if err != nil {
 					return nil, frameParseError(meta.None[FrameId](), err)
 				}
@@ -341,7 +341,7 @@ func (f *GeneralEncapsulatedObject) cloneFrame() Frame {
 
 // ParseGeneralEncapsulatedObject reads a [GeneralEncapsulatedObject] from GEOB
 // frame content bytes.
-func ParseGeneralEncapsulatedObject(data []byte, frameFlags FrameFlags) (*GeneralEncapsulatedObject, error) {
+func ParseGeneralEncapsulatedObject(data []byte, parseMode meta.ParsingMode, frameFlags FrameFlags) (*GeneralEncapsulatedObject, error) {
 	if len(data) < 4 {
 		return nil, frameParseUndersized(FrameIdValid("GEOB"))
 	}
@@ -350,15 +350,15 @@ func ParseGeneralEncapsulatedObject(data []byte, frameFlags FrameFlags) (*Genera
 	}
 	encoding := TextEncoding(data[0])
 	cursor := bytes.NewReader(data[1:])
-	mimeRes, err := decodeText(cursor, textDecodeOpts(util.TextEncodingLatin1, true))
+	mimeRes, err := decodeText(cursor, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
-	fnRes, err := decodeText(cursor, textDecodeOpts(encoding, true))
+	fnRes, err := decodeText(cursor, textDecodeOpts(parseMode, encoding, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
-	descRes, err := decodeText(cursor, textDecodeOpts(encoding, true))
+	descRes, err := decodeText(cursor, textDecodeOpts(parseMode, encoding, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
@@ -464,7 +464,7 @@ func (f *AudioTextFrame) cloneFrame() Frame {
 }
 
 // ParseAudioTextFrame reads an [AudioTextFrame] from ATXT frame content bytes.
-func ParseAudioTextFrame(bytes_ []byte, frameFlags FrameFlags) (*AudioTextFrame, error) {
+func ParseAudioTextFrame(bytes_ []byte, parseMode meta.ParsingMode, frameFlags FrameFlags) (*AudioTextFrame, error) {
 	if len(bytes_) < 4 {
 		return nil, frameParseUndersized(FrameIdValid("ATXT"))
 	}
@@ -477,7 +477,7 @@ func ParseAudioTextFrame(bytes_ []byte, frameFlags FrameFlags) (*AudioTextFrame,
 		return nil, frameParseError(meta.None[FrameId](), &meta.BadTextEncodingError{})
 	}
 	encoding := TextEncoding(encByte[0])
-	mimeRes, err := decodeText(content, textDecodeOpts(util.TextEncodingLatin1, true))
+	mimeRes, err := decodeText(content, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
@@ -486,7 +486,7 @@ func ParseAudioTextFrame(bytes_ []byte, frameFlags FrameFlags) (*AudioTextFrame,
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
 	flags := AudioTextFrameFlagsFromU8(flagByte[0])
-	etRes, err := decodeText(content, textDecodeOpts(encoding, true))
+	etRes, err := decodeText(content, textDecodeOpts(parseMode, encoding, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}

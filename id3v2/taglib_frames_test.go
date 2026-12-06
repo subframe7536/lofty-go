@@ -19,7 +19,7 @@ func TestTaglibParseApic(t *testing.T) {
 		'd', 0x00,
 		0x00,
 	}
-	f, err := parseAttachedPictureFrame(bytes.NewReader(data), FrameFlags{}, id3v2Version4)
+	f, err := parseAttachedPictureFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{}, id3v2Version4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestTaglibParseGeob(t *testing.T) {
 		'd', 0x00,
 		0x00,
 	}
-	f, err := ParseGeneralEncapsulatedObject(data, FrameFlags{})
+	f, err := ParseGeneralEncapsulatedObject(data, meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestTaglibParsePopm(t *testing.T) {
 		'e', 'm', 'a', 'i', 'l', '@', 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm', 0x00,
 		0x02,
 		0x00, 0x00, 0x00, 0x03,
-	}), FrameFlags{})
+	}), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestTaglibParsePopm(t *testing.T) {
 	f, err = parsePopularimeterFrame(bytes.NewReader([]byte{
 		'e', 'm', 'a', 'i', 'l', '@', 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm', 0x00,
 		0x02,
-	}), FrameFlags{})
+	}), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestTaglibParseRelativeVolumeFrame(t *testing.T) {
 		0x08,
 		0x45,
 	}
-	f, err := parseRelativeVolumeAdjustmentFrame(bytes.NewReader(data), FrameFlags{}, meta.ParsingModeStrict)
+	f, err := parseRelativeVolumeAdjustmentFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestTaglibUniqueFileIdentifierFrame(t *testing.T) {
 	f, err := parseUniqueFileIdentifierFrame(bytes.NewReader([]byte{
 		'o', 'w', 'n', 'e', 'r', 0x00,
 		0x00, 0x01, 0x02,
-	}), FrameFlags{}, meta.ParsingModeStrict)
+	}), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestTaglibUniqueFileIdentifierFrame(t *testing.T) {
 	}
 
 	// Empty UFID — TagLib treats a missing owner as valid; Lofty does not.
-	if _, err := parseUniqueFileIdentifierFrame(bytes.NewReader([]byte{0x00}), FrameFlags{}, meta.ParsingModeStrict); err == nil {
+	if _, err := parseUniqueFileIdentifierFrame(bytes.NewReader([]byte{0x00}), meta.ParsingModeStrict, FrameFlags{}); err == nil {
 		t.Fatal("expected error for empty UFID")
 	}
 
@@ -263,7 +263,7 @@ func TestTaglibUniqueFileIdentifierFrame(t *testing.T) {
 // test_parse_url_link_frame / test_render_url_link_frame
 func TestTaglibUrlLinkFrame(t *testing.T) {
 	data := []byte("http://example.com")
-	f, err := parseUrlLinkFrame(bytes.NewReader(data), FrameIdValid("WPUB"), FrameFlags{})
+	f, err := parseUrlLinkFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameIdValid("WPUB"), FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestTaglibUserUrlLinkFrame(t *testing.T) {
 		0x00,
 		'f', 'o', 'o', 0x00,
 		'h', 't', 't', 'p', ':', '/', '/', 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm',
-	}), FrameFlags{}, id3v2Version4)
+	}), meta.ParsingModeStrict, FrameFlags{}, id3v2Version4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestTaglibOwnershipFrame(t *testing.T) {
 		'2', '0', '1', '2', '0', '9', '0', '5',
 		'B', 'e', 'a', 't', 'p', 'o', 'r', 't',
 	}
-	f, err := parseOwnershipFrame(bytes.NewReader(data), FrameFlags{})
+	f, err := parseOwnershipFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestTaglibSynchronizedLyricsFrame(t *testing.T) {
 		return out
 	}
 
-	f, err := ParseSynchronizedTextFrame(parseData([]byte{'f', 'o', 'o', 0x00}), FrameFlags{})
+	f, err := ParseSynchronizedTextFrame(parseData([]byte{'f', 'o', 'o', 0x00}), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestTaglibSynchronizedLyricsFrame(t *testing.T) {
 	}
 
 	// Empty description — description should be None.
-	f, err = ParseSynchronizedTextFrame(parseData([]byte{0x00}), FrameFlags{})
+	f, err = ParseSynchronizedTextFrame(parseData([]byte{0x00}), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func TestTaglibCommentsFrame(t *testing.T) {
 		'D', 'e', 's', 'c', 'r', 'i', 'p', 't', 'i', 'o', 'n', 0x00,
 		'T', 'e', 'x', 't',
 	}
-	f, err := parseCommentFrame(bytes.NewReader(data), FrameFlags{}, id3v2Version4)
+	f, err := parseCommentFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{}, id3v2Version4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestTaglibPrivateFrame(t *testing.T) {
 		'W', 'M', '/', 'P', 'r', 'o', 'v', 'i', 'd', 'e', 'r', 0x00,
 		'T', 'L',
 	}
-	f, err := parsePrivateFrame(bytes.NewReader(data), FrameFlags{})
+	f, err := parsePrivateFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +542,7 @@ func TestTaglibPrivateFrame(t *testing.T) {
 func TestTaglibUserTextIdentificationFrame(t *testing.T) {
 	// Rust parses the same layout through ExtendedUrlFrame — description is
 	// an empty string when absent.
-	f, err := parseExtendedUrlFrame(bytes.NewReader([]byte{0x00, 0x00, 'T', 'e', 'x', 't'}), FrameFlags{}, id3v2Version4)
+	f, err := parseExtendedUrlFrame(bytes.NewReader([]byte{0x00, 0x00, 'T', 'e', 'x', 't'}), meta.ParsingModeStrict, FrameFlags{}, id3v2Version4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestTaglibUserTextIdentificationFrame(t *testing.T) {
 		0x00,
 		'D', 'e', 's', 'c', 'r', 'i', 'p', 't', 'i', 'o', 'n', 0x00,
 		'T', 'e', 'x', 't',
-	}), FrameFlags{}, id3v2Version4)
+	}), meta.ParsingModeStrict, FrameFlags{}, id3v2Version4)
 	if err != nil {
 		t.Fatal(err)
 	}

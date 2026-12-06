@@ -60,7 +60,7 @@ func (f *TextInformationFrame) cloneFrame() Frame {
 
 // parseTextInformationFrame reads a TextInformationFrame; returns nil when the
 // content is empty (Rust `TextInformationFrame::parse` -> meta.Option).
-func parseTextInformationFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*TextInformationFrame, error) {
+func parseTextInformationFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*TextInformationFrame, error) {
 	var encByte [1]byte
 	if _, err := io.ReadFull(reader, encByte[:]); err != nil {
 		return nil, nil
@@ -69,7 +69,7 @@ func parseTextInformationFrame(reader io.Reader, id FrameId, frameFlags FrameFla
 	if err != nil {
 		return nil, setFrameErrID(err, id)
 	}
-	res, err := decodeText(reader, textDecodeOpts(encoding, false))
+	res, err := decodeText(reader, textDecodeOpts(parseMode, encoding, false))
 	if err != nil {
 		return nil, frameParseError(meta.Some(id), err)
 	}
@@ -130,8 +130,8 @@ func (f *UrlLinkFrame) SetUrl(url string) bool {
 	return false
 }
 
-func parseUrlLinkFrame(reader io.Reader, id FrameId, frameFlags FrameFlags) (*UrlLinkFrame, error) {
-	res, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+func parseUrlLinkFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags) (*UrlLinkFrame, error) {
+	res, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 	if err != nil {
 		return nil, frameParseError(meta.Some(id), err)
 	}
@@ -153,7 +153,7 @@ type languageFrame struct {
 	content     string
 }
 
-func parseLanguageFrame(reader io.Reader, version Id3v2Version) (*languageFrame, error) {
+func parseLanguageFrame(reader io.Reader, parseMode meta.ParsingMode, version Id3v2Version) (*languageFrame, error) {
 	var encByte [1]byte
 	if _, err := io.ReadFull(reader, encByte[:]); err != nil {
 		return nil, nil
@@ -166,7 +166,7 @@ func parseLanguageFrame(reader io.Reader, version Id3v2Version) (*languageFrame,
 	if _, err := io.ReadFull(reader, language[:]); err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
-	descRes, err := decodeText(reader, textDecodeOpts(encoding, true))
+	descRes, err := decodeText(reader, textDecodeOpts(parseMode, encoding, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
@@ -182,7 +182,7 @@ func parseLanguageFrame(reader io.Reader, version Id3v2Version) (*languageFrame,
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
 	} else {
-		res, err := decodeText(reader, textDecodeOpts(encoding, false))
+		res, err := decodeText(reader, textDecodeOpts(parseMode, encoding, false))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -268,8 +268,8 @@ func (f *CommentFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseCommentFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*CommentFrame, error) {
-	lf, err := parseLanguageFrame(reader, version)
+func parseCommentFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*CommentFrame, error) {
+	lf, err := parseLanguageFrame(reader, parseMode, version)
 	if err != nil {
 		return nil, setFrameErrID(err, FrameIdValid("COMM"))
 	}
@@ -328,8 +328,8 @@ func (f *UnsynchronizedTextFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseUnsynchronizedTextFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*UnsynchronizedTextFrame, error) {
-	lf, err := parseLanguageFrame(reader, version)
+func parseUnsynchronizedTextFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*UnsynchronizedTextFrame, error) {
+	lf, err := parseLanguageFrame(reader, parseMode, version)
 	if err != nil {
 		return nil, setFrameErrID(err, FrameIdValid("USLT"))
 	}
@@ -400,7 +400,7 @@ func (f *ExtendedTextFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseExtendedTextFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*ExtendedTextFrame, error) {
+func parseExtendedTextFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*ExtendedTextFrame, error) {
 	ret, err := func() (*ExtendedTextFrame, error) {
 		var encByte [1]byte
 		if _, err := io.ReadFull(reader, encByte[:]); err != nil {
@@ -410,14 +410,14 @@ func parseExtendedTextFrame(reader io.Reader, frameFlags FrameFlags, version Id3
 		if err != nil {
 			return nil, err
 		}
-		descRes, err := decodeText(reader, textDecodeOpts(encoding, true))
+		descRes, err := decodeText(reader, textDecodeOpts(parseMode, encoding, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
 
 		var frameContent string
 		if encoding != util.TextEncodingUTF16 {
-			res, err := decodeText(reader, textDecodeOpts(encoding, false))
+			res, err := decodeText(reader, textDecodeOpts(parseMode, encoding, false))
 			if err != nil {
 				return nil, frameParseError(meta.None[FrameId](), err)
 			}
@@ -530,7 +530,7 @@ func (f *ExtendedUrlFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseExtendedUrlFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*ExtendedUrlFrame, error) {
+func parseExtendedUrlFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*ExtendedUrlFrame, error) {
 	ret, err := func() (*ExtendedUrlFrame, error) {
 		var encByte [1]byte
 		if _, err := io.ReadFull(reader, encByte[:]); err != nil {
@@ -540,11 +540,11 @@ func parseExtendedUrlFrame(reader io.Reader, frameFlags FrameFlags, version Id3v
 		if err != nil {
 			return nil, err
 		}
-		descRes, err := decodeText(reader, textDecodeOpts(encoding, true))
+		descRes, err := decodeText(reader, textDecodeOpts(parseMode, encoding, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
-		contentRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, false))
+		contentRes, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, false))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -629,7 +629,7 @@ func (f *KeyValueFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseKeyValueFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*KeyValueFrame, error) {
+func parseKeyValueFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*KeyValueFrame, error) {
 	var encByte [1]byte
 	if _, err := io.ReadFull(reader, encByte[:]); err != nil {
 		return nil, frameParseError(meta.Some(id), err)
@@ -640,7 +640,7 @@ func parseKeyValueFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, ver
 	}
 
 	var values [][2]string
-	opts := textDecodeOpts(encoding, true)
+	opts := textDecodeOpts(parseMode, encoding, true)
 
 	// The first key/value pair may be the only string with a BOM
 	firstKey, err := decodeText(reader, opts)
@@ -750,9 +750,9 @@ func PopularimeterFrameFromPopularimeter(p meta.Popularimeter) *PopularimeterFra
 	}
 }
 
-func parsePopularimeterFrame(reader io.Reader, frameFlags FrameFlags) (*PopularimeterFrame, error) {
+func parsePopularimeterFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*PopularimeterFrame, error) {
 	ret, err := func() (*PopularimeterFrame, error) {
-		email, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+		email, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -831,9 +831,9 @@ func (f *UniqueFileIdentifierFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseUniqueFileIdentifierFrame(reader io.Reader, frameFlags FrameFlags, parseMode meta.ParsingMode) (*UniqueFileIdentifierFrame, error) {
+func parseUniqueFileIdentifierFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*UniqueFileIdentifierFrame, error) {
 	ret, err := func() (*UniqueFileIdentifierFrame, error) {
-		ownerRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+		ownerRes, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -925,7 +925,7 @@ func (f *OwnershipFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseOwnershipFrame(reader io.Reader, frameFlags FrameFlags) (*OwnershipFrame, error) {
+func parseOwnershipFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*OwnershipFrame, error) {
 	ret, err := func() (*OwnershipFrame, error) {
 		var encByte [1]byte
 		if _, err := io.ReadFull(reader, encByte[:]); err != nil {
@@ -935,7 +935,7 @@ func parseOwnershipFrame(reader io.Reader, frameFlags FrameFlags) (*OwnershipFra
 			return nil, frameParseError(meta.None[FrameId](), &meta.BadTextEncodingError{})
 		}
 		encoding := TextEncoding(encByte[0])
-		priceRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+		priceRes, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -947,7 +947,7 @@ func parseOwnershipFrame(reader io.Reader, frameFlags FrameFlags) (*OwnershipFra
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
-		sellerRes, err := decodeText(reader, textDecodeOpts(encoding, false))
+		sellerRes, err := decodeText(reader, textDecodeOpts(parseMode, encoding, false))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -1016,7 +1016,7 @@ func (f *TimestampFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseTimestampFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, parseMode meta.ParsingMode) (*TimestampFrame, error) {
+func parseTimestampFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags) (*TimestampFrame, error) {
 	var encByte [1]byte
 	if _, err := io.ReadFull(reader, encByte[:]); err != nil {
 		return nil, frameParseError(meta.Some(id), err)
@@ -1028,7 +1028,7 @@ func parseTimestampFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, pa
 		return nil, nil
 	}
 	encoding := TextEncoding(encByte[0])
-	res, err := decodeText(reader, textDecodeOpts(encoding, false))
+	res, err := decodeText(reader, textDecodeOpts(parseMode, encoding, false))
 	if err != nil {
 		return nil, frameParseError(meta.Some(id), err)
 	}
@@ -1261,9 +1261,9 @@ func (f *PrivateFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parsePrivateFrame(reader io.Reader, frameFlags FrameFlags) (*PrivateFrame, error) {
+func parsePrivateFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*PrivateFrame, error) {
 	ret, err := func() (*PrivateFrame, error) {
-		ownerRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+		ownerRes, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 		if err != nil {
 			return nil, nil
 		}
@@ -1395,9 +1395,9 @@ func (f *RelativeVolumeAdjustmentFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseRelativeVolumeAdjustmentFrame(reader io.Reader, frameFlags FrameFlags, parseMode meta.ParsingMode) (*RelativeVolumeAdjustmentFrame, error) {
+func parseRelativeVolumeAdjustmentFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*RelativeVolumeAdjustmentFrame, error) {
 	ret, err := func() (*RelativeVolumeAdjustmentFrame, error) {
-		identRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+		identRes, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}
@@ -1591,7 +1591,7 @@ func (f *AttachedPictureFrame) cloneFrame() Frame {
 	return &c
 }
 
-func parseAttachedPictureFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*AttachedPictureFrame, error) {
+func parseAttachedPictureFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*AttachedPictureFrame, error) {
 	ret, err := func() (*AttachedPictureFrame, error) {
 		var encByte [1]byte
 		if _, err := io.ReadFull(reader, encByte[:]); err != nil {
@@ -1620,7 +1620,7 @@ func parseAttachedPictureFrame(reader io.Reader, frameFlags FrameFlags, version 
 					"unexpected picture format \""+util.EscapeASCII(format[:])+"\"")
 			}
 		} else {
-			mimeRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+			mimeRes, err := decodeText(reader, textDecodeOpts(parseMode, util.TextEncodingLatin1, true))
 			if err != nil {
 				return nil, frameParseError(meta.None[FrameId](), err)
 			}
@@ -1637,7 +1637,7 @@ func parseAttachedPictureFrame(reader io.Reader, frameFlags FrameFlags, version 
 		}
 		picType := meta.PictureTypeFromU8(typeByte[0])
 
-		descRes, err := decodeText(reader, textDecodeOpts(encoding, true))
+		descRes, err := decodeText(reader, textDecodeOpts(parseMode, encoding, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}

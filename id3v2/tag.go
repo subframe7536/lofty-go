@@ -883,14 +883,11 @@ func LocateId3v2(reader io.ReadSeeker, read bool, parseOptions meta.ParseOptions
 		return nil, err
 	}
 
-	var offset int64
-	var found bool
-	if parseOptions.MaxJunkBytes > 0 {
-		offset, found, err = util.ChunkedScan(reader, 2, int64(parseOptions.MaxJunkBytes),
-			func(window []byte) int { return bytes.Index(window, []byte("ID3")) })
-		if err != nil {
-			return nil, err
-		}
+	scanLimit := int64(parseOptions.MaxJunkBytes) + 3
+	offset, found, err := util.ChunkedScan(reader, 2, scanLimit,
+		func(window []byte) int { return bytes.Index(window, []byte("ID3")) })
+	if err != nil {
+		return nil, err
 	}
 	if !found {
 		if _, err := reader.Seek(start, io.SeekStart); err != nil {

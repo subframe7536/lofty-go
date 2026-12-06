@@ -299,6 +299,11 @@ func (m *keyMap) keyForItemKey(k ItemKey) (string, bool) {
 }
 
 var (
+	dffTextMap = newKeyMap([]keyMapEntry{
+		{keys: []string{"DIAR"}, itemKey: ItemKeyTrackArtist},
+		{keys: []string{"DITI"}, itemKey: ItemKeyTrackTitle},
+	})
+
 	aiffTextMap = newKeyMap([]keyMapEntry{
 		{keys: []string{"NAME"}, itemKey: ItemKeyTrackTitle},
 		{keys: []string{"AUTH"}, itemKey: ItemKeyTrackArtist},
@@ -669,6 +674,8 @@ func keyMapForTagType(tagType TagType) *keyMap {
 		return aiffTextMap
 	case TagTypeApe:
 		return apeMap
+	case TagTypeDffText:
+		return dffTextMap
 	case TagTypeID3v2:
 		return id3v2Map
 	case TagTypeMp4Ilst:

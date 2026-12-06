@@ -199,6 +199,21 @@ func ChannelMaskFromDsfChannelType(channelType uint8) Option[ChannelMask] {
 	return None[ChannelMask]()
 }
 
+// ChannelMaskFromDffLoudspeakerConfig creates a channel mask from a DFF loudspeaker configuration.
+//
+// See <https://sonicstudio.com/pdf/dsd/DSDIFF_1.5_Spec.pdf> § 3.2.4 for the mapping.
+func ChannelMaskFromDffLoudspeakerConfig(config uint16) Option[ChannelMask] {
+	switch config {
+	case 0:
+		return Some(ChannelMaskStereo)
+	case 3:
+		return Some(ChannelMaskLinearSurround | ChannelMaskBackLeft | ChannelMaskBackRight)
+	case 4:
+		return Some(ChannelMaskLinearSurround | ChannelMaskLowFrequency | ChannelMaskBackLeft | ChannelMaskBackRight)
+	}
+	return None[ChannelMask]()
+}
+
 // MpegVersion is the MPEG audio version.
 type MpegVersion int
 

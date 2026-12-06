@@ -366,8 +366,8 @@ func verifyFrame(f Frame) error {
 var decodeText = util.DecodeText
 
 // textDecodingError wraps a decode failure for frame parse errors.
-func textDecodeOpts(enc TextEncoding, terminated bool) util.TextDecodeOptions {
-	return util.TextDecodeOptions{Encoding: enc, Terminated: terminated}
+func textDecodeOpts(parseMode meta.ParsingMode, enc TextEncoding, terminated bool) util.TextDecodeOptions {
+	return util.TextDecodeOptions{Encoding: enc, ParseMode: parseMode, Terminated: terminated}
 }
 
 // verifyEncoding mirrors `content::verify_encoding`.

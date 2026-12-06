@@ -215,6 +215,7 @@ func (r DecodeTextResult) TextOrNone() Option[string] {
 // Rust's defaults: UTF-8, not terminated, no byte order mark.
 type TextDecodeOptions struct {
 	Encoding   TextEncoding
+	ParseMode  ParsingMode
 	Terminated bool
 	BOM        [2]byte
 }
@@ -228,6 +229,12 @@ func NewTextDecodeOptions() TextDecodeOptions {
 // WithEncoding returns a copy of the options with the encoding set.
 func (o TextDecodeOptions) WithEncoding(encoding TextEncoding) TextDecodeOptions {
 	o.Encoding = encoding
+	return o
+}
+
+// WithParseMode returns a copy of the options with the parsing mode set.
+func (o TextDecodeOptions) WithParseMode(parseMode ParsingMode) TextDecodeOptions {
+	o.ParseMode = parseMode
 	return o
 }
 
@@ -278,7 +285,7 @@ func DecodeText(reader io.Reader, options TextDecodeOptions) (DecodeTextResult, 
 		if len(rawBytes) < 2 {
 			return DecodeTextResult{}, utf16BadLengthError()
 		}
-		if len(rawBytes)%2 != 0 {
+		if len(rawBytes)%2 != 0 && options.ParseMode == ParsingModeStrict {
 			return DecodeTextResult{}, utf16OddLengthError()
 		}
 		if options.BOM == [2]byte{0, 0} {

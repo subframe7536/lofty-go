@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"math"
+	"math/big"
 	"time"
 
 	"github.com/subframe7536/lofty-go/ape"
@@ -428,7 +429,12 @@ func musepackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) 
 				if p.SampleRate > 0 && totalSamples > 0 {
 					length := util.MulDivRound(totalSamples, 1000, uint64(p.SampleRate))
 					p.Duration = util.DurationFromMillis(length)
-					bitrate := uint32(util.MulDiv(util.SaturatingMul(sv8StreamLen, 8), uint64(p.SampleRate), util.SaturatingMul(totalSamples, 1000))) // #nosec G115 -- mirrors Rust `as u32` cast; truncation is intentional parity
+					// Mirror Rust u128 arithmetic: ((stream_length * 8 * sample_rate) / (total_samples * 1000)) as u32
+					totalSamplesMillis := new(big.Int).Mul(new(big.Int).SetUint64(totalSamples), big.NewInt(1000))
+					num := new(big.Int).Mul(new(big.Int).SetUint64(sv8StreamLen), big.NewInt(8))
+					num.Mul(num, new(big.Int).SetUint64(uint64(p.SampleRate)))
+					num.Quo(num, totalSamplesMillis)
+					bitrate := uint32(num.Uint64()) // #nosec G115 -- mirrors Rust `as u32` cast; truncation is intentional parity
 					p.OverallBitrate = bitrate
 					p.AudioBitrate = bitrate
 				}

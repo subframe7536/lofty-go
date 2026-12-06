@@ -3,9 +3,11 @@ package mpc
 import (
 	"bytes"
 	"errors"
+	"os"
 	"testing"
 
 	meta "github.com/subframe7536/lofty-go/internal/meta"
+	"github.com/subframe7536/lofty-go/internal/testutil"
 )
 
 // An SV8 stream without a Stream Header packet reports version 0 (Rust's
@@ -28,4 +30,14 @@ func TestMpcSv8VersionWithoutStreamHeader(t *testing.T) {
 	if !errors.As(err, &fpe) || fpe.FileType != meta.FileTypeMpc {
 		t.Fatalf("strict error = %v, want an MPC FileParseError", err)
 	}
+}
+
+// Regression test for upstream lofty-rs 21aac827 (issue #810):
+// Huge SV8 sample count must not overflow or panic during duration/bitrate calculation.
+func TestMpcSv8HugeSampleCount(t *testing.T) {
+	data, err := os.ReadFile(testutil.Path("lofty-rs", "lofty", "tests", "fuzz", "assets", "mpcfile_read_from", "crash-a2d5885950c78eacd8a42ab7307186461cef23ef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = MusepackFileReadFrom(bytes.NewReader(data), meta.NewParseOptions())
 }

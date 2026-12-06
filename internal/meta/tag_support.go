@@ -33,6 +33,8 @@ type TagType uint8
 const (
 	// TagTypeApe covers both APEv1 and APEv2 as it doesn't matter much.
 	TagTypeApe TagType = iota
+	// TagTypeDffText represents DFF text chunks.
+	TagTypeDffText
 	// TagTypeID3v1 represents an ID3v1 tag.
 	TagTypeID3v1
 	// TagTypeID3v2 covers all ID3v2 versions since they all get upgraded to ID3v2.4.
@@ -56,6 +58,7 @@ const (
 func TagTypeVariants() []TagType {
 	return []TagType{
 		TagTypeApe,
+		TagTypeDffText,
 		TagTypeID3v1,
 		TagTypeID3v2,
 		TagTypeLyrics3,
@@ -71,6 +74,8 @@ func (t TagType) String() string {
 	switch t {
 	case TagTypeApe:
 		return "Ape"
+	case TagTypeDffText:
+		return "DffText"
 	case TagTypeID3v1:
 		return "Id3v1"
 	case TagTypeID3v2:

@@ -3,9 +3,11 @@ package ogg
 import (
 	"bytes"
 	"math"
+	"os"
 	"testing"
 
 	meta "github.com/subframe7536/lofty-go/internal/meta"
+	"github.com/subframe7536/lofty-go/internal/testutil"
 )
 
 // Regression test for upstream lofty-rs 63ee24b8 (issue #801):
@@ -32,5 +34,17 @@ func TestOpusExtremeGranulePositions(t *testing.T) {
 	}
 	if f.Properties.Duration != 0 || f.Properties.OverallBitrate != 0 || f.Properties.AudioBitrate != 0 {
 		t.Fatalf("tiny granule props = %+v, want zero duration/bitrates", f.Properties)
+	}
+}
+
+// Regression test for upstream lofty-rs 0dad3329 (issue #803):
+// Opus files with a channel count of 0 must return an error instead of panicking.
+func TestOpusZeroChannels(t *testing.T) {
+	data, err := os.ReadFile(testutil.Path("lofty-rs", "lofty", "tests", "fuzz", "assets", "opusfile_read_from", "crash-54a4e05eb26ff141da8dc9a67b170857ae8aa2a6"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OggOpusFileReadFrom(bytes.NewReader(data), meta.NewParseOptions()); err == nil {
+		t.Fatal("expected error for Opus file with 0 channels, got nil")
 	}
 }

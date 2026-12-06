@@ -245,6 +245,16 @@ type (
 
 // from iff
 type (
+	DffParseError            = iff.DffParseError
+	DffTextChunksParseError  = iff.DffTextChunksParseError
+	DffCompressionType       = iff.DffCompressionType
+	DffProperties            = iff.DffProperties
+	SoundSourceReference     = iff.SoundSourceReference
+	FileHistoryReference     = iff.FileHistoryReference
+	DffCommentType           = iff.DffCommentType
+	DffComment               = iff.DffComment
+	DffTextTag               = iff.DffTextTag
+	DffFile                  = iff.DffFile
 	IffParseError            = iff.IffParseError
 	AiffTextChunksParseError = iff.AiffTextChunksParseError
 	RiffInfoTag              = iff.RiffInfoTag
@@ -550,6 +560,7 @@ const (
 	TagSupportReadOnly                                          = meta.TagSupportReadOnly
 	TagSupportReadWrite                                         = meta.TagSupportReadWrite
 	TagTypeApe                                                  = meta.TagTypeApe
+	TagTypeDffText                                              = meta.TagTypeDffText
 	TagTypeID3v1                                                = meta.TagTypeID3v1
 	TagTypeID3v2                                                = meta.TagTypeID3v2
 	TagTypeLyrics3                                              = meta.TagTypeLyrics3
@@ -710,8 +721,20 @@ const (
 
 // from iff
 const (
-	WavFormatPCM       = iff.WavFormatPCM
-	WavFormatIeeeFloat = iff.WavFormatIeeeFloat
+	SoundSourceDsdRecording        = iff.SoundSourceDsdRecording
+	SoundSourceAnalogueRecording   = iff.SoundSourceAnalogueRecording
+	SoundSourcePcmRecording        = iff.SoundSourcePcmRecording
+	FileHistoryGeneralRemark       = iff.FileHistoryGeneralRemark
+	FileHistoryOperatorName        = iff.FileHistoryOperatorName
+	FileHistoryCreatingMachineName = iff.FileHistoryCreatingMachineName
+	FileHistoryTimeZoneInformation = iff.FileHistoryTimeZoneInformation
+	FileHistoryFileRevision        = iff.FileHistoryFileRevision
+	DffCommentKindGeneral          = iff.DffCommentKindGeneral
+	DffCommentKindChannel          = iff.DffCommentKindChannel
+	DffCommentKindSoundSource      = iff.DffCommentKindSoundSource
+	DffCommentKindFileHistory      = iff.DffCommentKindFileHistory
+	WavFormatPCM                   = iff.WavFormatPCM
+	WavFormatIeeeFloat             = iff.WavFormatIeeeFloat
 )
 
 // from mpeg
@@ -769,6 +792,7 @@ var (
 	FileTypeAac          = meta.FileTypeAac
 	FileTypeAiff         = meta.FileTypeAiff
 	FileTypeApe          = meta.FileTypeApe
+	FileTypeDff          = meta.FileTypeDff
 	FileTypeDsf          = meta.FileTypeDsf
 	FileTypeFlac         = meta.FileTypeFlac
 	FileTypeMpeg         = meta.FileTypeMpeg
@@ -822,6 +846,8 @@ var (
 
 // from iff
 var (
+	DffCompressionNone  = iff.DffCompressionNone
+	DffCompressionDst   = iff.DffCompressionDst
 	AiffCompressionNone = iff.AiffCompressionNone
 	AiffCompressionACE2 = iff.AiffCompressionACE2
 	AiffCompressionACE8 = iff.AiffCompressionACE8
@@ -1010,6 +1036,10 @@ func ChannelMaskFromMp4Channels(channels uint8) Option[ChannelMask] {
 
 func ChannelMaskFromDsfChannelType(channelType uint8) Option[ChannelMask] {
 	return meta.ChannelMaskFromDsfChannelType(channelType)
+}
+
+func ChannelMaskFromDffLoudspeakerConfig(config uint16) Option[ChannelMask] {
+	return meta.ChannelMaskFromDffLoudspeakerConfig(config)
 }
 
 func Some[T any](val T) Option[T] {
@@ -1340,64 +1370,64 @@ func ParseFrame(reader io.Reader, id FrameId, size uint32, frameFlags FrameFlags
 	return id3v2.ParseFrame(reader, id, size, frameFlags, version, parseOptions)
 }
 
-func ParseTextInformationFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*TextInformationFrame, error) {
-	return id3v2.ParseTextInformationFrame(reader, id, frameFlags, version)
+func ParseTextInformationFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*TextInformationFrame, error) {
+	return id3v2.ParseTextInformationFrame(reader, parseMode, id, frameFlags, version)
 }
 
-func ParseUrlLinkFrame(reader io.Reader, id FrameId, frameFlags FrameFlags) (*UrlLinkFrame, error) {
-	return id3v2.ParseUrlLinkFrame(reader, id, frameFlags)
+func ParseUrlLinkFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags) (*UrlLinkFrame, error) {
+	return id3v2.ParseUrlLinkFrame(reader, parseMode, id, frameFlags)
 }
 
-func ParseCommentFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*CommentFrame, error) {
-	return id3v2.ParseCommentFrame(reader, frameFlags, version)
+func ParseCommentFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*CommentFrame, error) {
+	return id3v2.ParseCommentFrame(reader, parseMode, frameFlags, version)
 }
 
-func ParseUnsynchronizedTextFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*UnsynchronizedTextFrame, error) {
-	return id3v2.ParseUnsynchronizedTextFrame(reader, frameFlags, version)
+func ParseUnsynchronizedTextFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*UnsynchronizedTextFrame, error) {
+	return id3v2.ParseUnsynchronizedTextFrame(reader, parseMode, frameFlags, version)
 }
 
-func ParseExtendedTextFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*ExtendedTextFrame, error) {
-	return id3v2.ParseExtendedTextFrame(reader, frameFlags, version)
+func ParseExtendedTextFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*ExtendedTextFrame, error) {
+	return id3v2.ParseExtendedTextFrame(reader, parseMode, frameFlags, version)
 }
 
-func ParseExtendedUrlFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*ExtendedUrlFrame, error) {
-	return id3v2.ParseExtendedUrlFrame(reader, frameFlags, version)
+func ParseExtendedUrlFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*ExtendedUrlFrame, error) {
+	return id3v2.ParseExtendedUrlFrame(reader, parseMode, frameFlags, version)
 }
 
-func ParseKeyValueFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*KeyValueFrame, error) {
-	return id3v2.ParseKeyValueFrame(reader, id, frameFlags, version)
+func ParseKeyValueFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags, version Id3v2Version) (*KeyValueFrame, error) {
+	return id3v2.ParseKeyValueFrame(reader, parseMode, id, frameFlags, version)
 }
 
-func ParsePopularimeterFrame(reader io.Reader, frameFlags FrameFlags) (*PopularimeterFrame, error) {
-	return id3v2.ParsePopularimeterFrame(reader, frameFlags)
+func ParsePopularimeterFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*PopularimeterFrame, error) {
+	return id3v2.ParsePopularimeterFrame(reader, parseMode, frameFlags)
 }
 
-func ParseUniqueFileIdentifierFrame(reader io.Reader, frameFlags FrameFlags, parseMode meta.ParsingMode) (*UniqueFileIdentifierFrame, error) {
-	return id3v2.ParseUniqueFileIdentifierFrame(reader, frameFlags, parseMode)
+func ParseUniqueFileIdentifierFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*UniqueFileIdentifierFrame, error) {
+	return id3v2.ParseUniqueFileIdentifierFrame(reader, parseMode, frameFlags)
 }
 
-func ParseOwnershipFrame(reader io.Reader, frameFlags FrameFlags) (*OwnershipFrame, error) {
-	return id3v2.ParseOwnershipFrame(reader, frameFlags)
+func ParseOwnershipFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*OwnershipFrame, error) {
+	return id3v2.ParseOwnershipFrame(reader, parseMode, frameFlags)
 }
 
-func ParseTimestampFrame(reader io.Reader, id FrameId, frameFlags FrameFlags, parseMode meta.ParsingMode) (*TimestampFrame, error) {
-	return id3v2.ParseTimestampFrame(reader, id, frameFlags, parseMode)
+func ParseTimestampFrame(reader io.Reader, parseMode meta.ParsingMode, id FrameId, frameFlags FrameFlags) (*TimestampFrame, error) {
+	return id3v2.ParseTimestampFrame(reader, parseMode, id, frameFlags)
 }
 
 func ParseEventTimingCodesFrame(reader io.Reader, frameFlags FrameFlags) (*EventTimingCodesFrame, error) {
 	return id3v2.ParseEventTimingCodesFrame(reader, frameFlags)
 }
 
-func ParsePrivateFrame(reader io.Reader, frameFlags FrameFlags) (*PrivateFrame, error) {
-	return id3v2.ParsePrivateFrame(reader, frameFlags)
+func ParsePrivateFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*PrivateFrame, error) {
+	return id3v2.ParsePrivateFrame(reader, parseMode, frameFlags)
 }
 
-func ParseRelativeVolumeAdjustmentFrame(reader io.Reader, frameFlags FrameFlags, parseMode meta.ParsingMode) (*RelativeVolumeAdjustmentFrame, error) {
-	return id3v2.ParseRelativeVolumeAdjustmentFrame(reader, frameFlags, parseMode)
+func ParseRelativeVolumeAdjustmentFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags) (*RelativeVolumeAdjustmentFrame, error) {
+	return id3v2.ParseRelativeVolumeAdjustmentFrame(reader, parseMode, frameFlags)
 }
 
-func ParseAttachedPictureFrame(reader io.Reader, frameFlags FrameFlags, version Id3v2Version) (*AttachedPictureFrame, error) {
-	return id3v2.ParseAttachedPictureFrame(reader, frameFlags, version)
+func ParseAttachedPictureFrame(reader io.Reader, parseMode meta.ParsingMode, frameFlags FrameFlags, version Id3v2Version) (*AttachedPictureFrame, error) {
+	return id3v2.ParseAttachedPictureFrame(reader, parseMode, frameFlags, version)
 }
 
 func ParseChapterFrame(reader io.Reader, parseOptions meta.ParseOptions, version Id3v2Version, frameFlags FrameFlags) (*ChapterFrame, error) {
@@ -1544,16 +1574,16 @@ func NewSynchronizedTextFrame(encoding TextEncoding, language [3]byte, format Ti
 	return id3v2.NewSynchronizedTextFrame(encoding, language, format, contentType, description, content)
 }
 
-func ParseSynchronizedTextFrame(data []byte, frameFlags FrameFlags) (*SynchronizedTextFrame, error) {
-	return id3v2.ParseSynchronizedTextFrame(data, frameFlags)
+func ParseSynchronizedTextFrame(data []byte, parseMode meta.ParsingMode, frameFlags FrameFlags) (*SynchronizedTextFrame, error) {
+	return id3v2.ParseSynchronizedTextFrame(data, parseMode, frameFlags)
 }
 
 func NewGeneralEncapsulatedObject(encoding TextEncoding, mimeType meta.Option[string], fileName meta.Option[string], descriptor meta.Option[string], data []byte) *GeneralEncapsulatedObject {
 	return id3v2.NewGeneralEncapsulatedObject(encoding, mimeType, fileName, descriptor, data)
 }
 
-func ParseGeneralEncapsulatedObject(data []byte, frameFlags FrameFlags) (*GeneralEncapsulatedObject, error) {
-	return id3v2.ParseGeneralEncapsulatedObject(data, frameFlags)
+func ParseGeneralEncapsulatedObject(data []byte, parseMode meta.ParsingMode, frameFlags FrameFlags) (*GeneralEncapsulatedObject, error) {
+	return id3v2.ParseGeneralEncapsulatedObject(data, parseMode, frameFlags)
 }
 
 func AudioTextFrameFlagsFromU8(b uint8) AudioTextFrameFlags {
@@ -1564,8 +1594,8 @@ func NewAudioTextFrame(encoding TextEncoding, mimeType string, flags AudioTextFr
 	return id3v2.NewAudioTextFrame(encoding, mimeType, flags, equivalentText, audioData)
 }
 
-func ParseAudioTextFrame(bytes_ []byte, frameFlags FrameFlags) (*AudioTextFrame, error) {
-	return id3v2.ParseAudioTextFrame(bytes_, frameFlags)
+func ParseAudioTextFrame(bytes_ []byte, parseMode meta.ParsingMode, frameFlags FrameFlags) (*AudioTextFrame, error) {
+	return id3v2.ParseAudioTextFrame(bytes_, parseMode, frameFlags)
 }
 
 func Scramble(audioData []byte) {
@@ -1770,6 +1800,42 @@ func ParseIlst(reader io.ReadSeeker, end int64, parseOptions meta.ParseOptions) 
 }
 
 // from iff
+func DffCompressionOther(id [4]byte, name string) DffCompressionType {
+	return iff.DffCompressionOther(id, name)
+}
+
+func DffCommentGeneral() DffCommentType {
+	return iff.DffCommentGeneral()
+}
+
+func DffCommentChannel(channel uint16) DffCommentType {
+	return iff.DffCommentChannel(channel)
+}
+
+func DffCommentSoundSource(ref SoundSourceReference) DffCommentType {
+	return iff.DffCommentSoundSource(ref)
+}
+
+func DffCommentFileHistory(ref FileHistoryReference) DffCommentType {
+	return iff.DffCommentFileHistory(ref)
+}
+
+func DffCommentOther(ty uint16, reference uint16) DffCommentType {
+	return iff.DffCommentOther(ty, reference)
+}
+
+func NewDffTextTag() *DffTextTag {
+	return iff.NewDffTextTag()
+}
+
+func DffTextTagFromTag(input *meta.Tag) *DffTextTag {
+	return iff.DffTextTagFromTag(input)
+}
+
+func DffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*DffFile, error) {
+	return iff.DffFileReadFrom(reader, parseOptions)
+}
+
 func RiffInfoTagFromTag(input *meta.Tag) *RiffInfoTag {
 	return iff.RiffInfoTagFromTag(input)
 }

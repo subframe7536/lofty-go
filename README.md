@@ -70,6 +70,7 @@ and guarded by a mutex. Call `ApplyGlobalOptions` during application initializat
 | AIFF | text chunks, COMT comments, ID3v2 | ✅ | ✅ |
 | APE | APEv2, ID3v1 | ✅ | ✅ |
 | ADTS/AAC | ID3v2 | ✅ | ✅ |
+| DFF (DSDIFF) | DIIN/DIAR/DITI, COMT comments, ID3v2 | ✅ | ✅ |
 | DSF | ID3v2 | ✅ | ✅ |
 | Musepack (SV7–SV8) | APEv2 | ✅ | ✅ |
 | WavPack | APEv2, ID3v1 | ✅ | ✅ |

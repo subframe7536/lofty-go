@@ -7,7 +7,7 @@ import (
 )
 
 var extensions = [...]string{
-	"aac", "ape", "aiff", "aif", "afc", "aifc", "dsf", "mp3", "mp2", "mp1", "wav",
+	"aac", "ape", "aiff", "aif", "afc", "aifc", "dff", "dsf", "mp3", "mp2", "mp1", "wav",
 	"wv", "opus", "flac", "ogg", "mp4", "m4a", "m4b", "m4p", "m4r", "m4v", "3gp",
 	"mpc", "mp+", "mpp", "spx",
 }
@@ -31,6 +31,7 @@ const (
 	fileTypeAac fileTypeKind = iota + 1
 	fileTypeAiff
 	fileTypeApe
+	fileTypeDff
 	fileTypeDsf
 	fileTypeFlac
 	fileTypeMpeg
@@ -51,6 +52,8 @@ var (
 	FileTypeAiff = FileType{kind: fileTypeAiff}
 	// FileTypeApe is Monkey's Audio.
 	FileTypeApe = FileType{kind: fileTypeApe}
+	// FileTypeDff is DSD Interchange File Format.
+	FileTypeDff = FileType{kind: fileTypeDff}
 	// FileTypeDsf is DSD Stream File.
 	FileTypeDsf = FileType{kind: fileTypeDsf}
 	// FileTypeFlac is Free Lossless Audio Codec.
@@ -81,7 +84,7 @@ func FileTypeCustom(name string) FileType { return FileType{kind: fileTypeCustom
 // slice is a copy and may be modified freely.
 func FileTypeVariants() []FileType {
 	return []FileType{
-		FileTypeAac, FileTypeAiff, FileTypeApe, FileTypeDsf, FileTypeFlac, FileTypeMpeg,
+		FileTypeAac, FileTypeAiff, FileTypeApe, FileTypeDff, FileTypeDsf, FileTypeFlac, FileTypeMpeg,
 		FileTypeMp4, FileTypeMpc, FileTypeOpus, FileTypeVorbis, FileTypeSpeex,
 		FileTypeWav, FileTypeWavPack,
 	}
@@ -95,6 +98,8 @@ func (t FileType) String() string {
 		return "AIFF"
 	case fileTypeApe:
 		return "APE"
+	case fileTypeDff:
+		return "DFF"
 	case fileTypeDsf:
 		return "DSF"
 	case fileTypeFlac:
@@ -137,7 +142,7 @@ func (t FileType) Equal(other FileType) bool {
 // likely to be used in the target format.
 func (t FileType) PrimaryTagType() TagType {
 	switch t.kind {
-	case fileTypeAac, fileTypeAiff, fileTypeDsf, fileTypeMpeg, fileTypeWav:
+	case fileTypeAac, fileTypeAiff, fileTypeDff, fileTypeDsf, fileTypeMpeg, fileTypeWav:
 		return TagTypeID3v2
 	case fileTypeApe, fileTypeMpc, fileTypeWavPack:
 		return TagTypeApe
@@ -178,11 +183,13 @@ func tagSupportFor(tagType TagType) ([fileTypeCustom + 1]bool, [fileTypeCustom +
 	switch tagType {
 	case TagTypeApe:
 		set(&supported, fileTypeApe, fileTypeMpeg, fileTypeMpc, fileTypeWavPack)
+	case TagTypeDffText:
+		set(&supported, fileTypeDff)
 	case TagTypeID3v1:
 		set(&supported, fileTypeAac, fileTypeApe, fileTypeMpeg, fileTypeWavPack, fileTypeMpc)
 		set(&readOnly, fileTypeMpc)
 	case TagTypeID3v2:
-		set(&supported, fileTypeAac, fileTypeAiff, fileTypeDsf, fileTypeMpeg, fileTypeWav, fileTypeApe, fileTypeFlac, fileTypeMpc)
+		set(&supported, fileTypeAac, fileTypeAiff, fileTypeDff, fileTypeDsf, fileTypeMpeg, fileTypeWav, fileTypeApe, fileTypeFlac, fileTypeMpc)
 		set(&readOnly, fileTypeApe, fileTypeFlac, fileTypeMpc)
 	case TagTypeLyrics3, TagTypeLyrics3v2:
 		set(&supported, fileTypeMpeg)
@@ -216,6 +223,8 @@ func FileTypeFromExt(ext string) (FileType, bool) {
 		return FileTypeApe, true
 	case "aiff", "aif", "afc", "aifc":
 		return FileTypeAiff, true
+	case "dff":
+		return FileTypeDff, true
 	case "dsf":
 		return FileTypeDsf, true
 	case "mp3", "mp2", "mp1":
@@ -344,6 +353,12 @@ func quickTypeGuess(buf []byte) (FileType, bool) {
 			}
 			// Rust's match arm yields None here — the ftyp/MPCK fallbacks
 			// are skipped for committed FORM buffers.
+			return FileType{}, false
+		}
+		if len(buf) >= 16 && string(buf[:4]) == "FRM8" {
+			if string(buf[12:16]) == "DSD " {
+				return FileTypeDff, true
+			}
 			return FileType{}, false
 		}
 	case 'O':

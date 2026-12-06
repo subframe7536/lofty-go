@@ -2,6 +2,7 @@ package id3v2
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	meta "github.com/subframe7536/lofty-go/internal/meta"
@@ -124,5 +125,56 @@ func TestTyerFullDates(t *testing.T) {
 	rawStrict := writeV3(NewTextInformationFrame(FrameIdValid("TYER"), TextEncodingUTF16, "2026-11-22"))
 	if _, err := parseTag(rawStrict, meta.ParsingModeStrict); err == nil {
 		t.Fatal("expected strict mode error for full date in TYER")
+	}
+}
+
+// Ported from id3/mod.rs::tests (upstream issue #808 / PR #814).
+func TestFindId3v2JunkWindow(t *testing.T) {
+	// find_id3v2_seek_back: no tag -> seeks back to original position
+	r := bytes.NewReader(make([]byte, 32))
+	if _, err := r.Seek(5, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	res, err := LocateId3v2(r, false, meta.NewParseOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != nil {
+		t.Fatalf("expected nil result, got %+v", res)
+	}
+	if pos, _ := r.Seek(0, io.SeekCurrent); pos != 5 {
+		t.Fatalf("position = %d, want 5", pos)
+	}
+
+	// find_id3v2_seek_forward: tag buried in junk -> seeks to end of tag
+	data := append(make([]byte, 32), []byte("ID3\x04\x00\x00\x00\x00\x00\x00")...)
+	r = bytes.NewReader(data)
+	if _, err := r.Seek(5, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	res, err = LocateId3v2(r, false, meta.NewParseOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res == nil {
+		t.Fatal("expected ID3v2 tag to be found")
+	}
+	if pos, _ := r.Seek(0, io.SeekCurrent); pos != int64(len(data)) {
+		t.Fatalf("position = %d, want %d", pos, len(data))
+	}
+
+	// junk_window_used_when_needed: max_junk_bytes < 3 still finds header at start
+	r = bytes.NewReader([]byte("ID3\x04\x00\x00\x00\x00\x00\x00"))
+	opts := meta.NewParseOptions()
+	opts.MaxJunkBytes = 2
+	res, err = LocateId3v2(r, false, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res == nil {
+		t.Fatal("expected ID3v2 tag to be found with MaxJunkBytes=2")
+	}
+	if pos, _ := r.Seek(0, io.SeekCurrent); pos != 10 {
+		t.Fatalf("position = %d, want 10", pos)
 	}
 }

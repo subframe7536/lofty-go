@@ -698,43 +698,43 @@ func parseFrame(reader io.Reader, id FrameId, size uint32, flags FrameFlags, ver
 
 	switch id.String() {
 	case "APIC":
-		f, e := parseAttachedPictureFrame(reader, flags, version)
+		f, e := parseAttachedPictureFrame(reader, parseOptions.ParsingMode, flags, version)
 		optional(f, e)
 	case "TXXX":
-		f, e := parseExtendedTextFrame(reader, flags, version)
+		f, e := parseExtendedTextFrame(reader, parseOptions.ParsingMode, flags, version)
 		optional(f, e)
 	case "WXXX":
-		f, e := parseExtendedUrlFrame(reader, flags, version)
+		f, e := parseExtendedUrlFrame(reader, parseOptions.ParsingMode, flags, version)
 		optional(f, e)
 	case "COMM":
-		f, e := parseCommentFrame(reader, flags, version)
+		f, e := parseCommentFrame(reader, parseOptions.ParsingMode, flags, version)
 		optional(f, e)
 	case "USLT":
-		f, e := parseUnsynchronizedTextFrame(reader, flags, version)
+		f, e := parseUnsynchronizedTextFrame(reader, parseOptions.ParsingMode, flags, version)
 		optional(f, e)
 	case "TIPL", "TMCL":
-		f, e := parseKeyValueFrame(reader, id, flags, version)
+		f, e := parseKeyValueFrame(reader, parseOptions.ParsingMode, id, flags, version)
 		optional(f, e)
 	case "UFID":
-		f, e := parseUniqueFileIdentifierFrame(reader, flags, parseOptions.ParsingMode)
+		f, e := parseUniqueFileIdentifierFrame(reader, parseOptions.ParsingMode, flags)
 		optional(f, e)
 	case "RVA2":
-		f, e := parseRelativeVolumeAdjustmentFrame(reader, flags, parseOptions.ParsingMode)
+		f, e := parseRelativeVolumeAdjustmentFrame(reader, parseOptions.ParsingMode, flags)
 		optional(f, e)
 	case "OWNE":
-		f, e := parseOwnershipFrame(reader, flags)
+		f, e := parseOwnershipFrame(reader, parseOptions.ParsingMode, flags)
 		optional(f, e)
 	case "ETCO":
 		f, e := parseEventTimingCodesFrame(reader, flags)
 		optional(f, e)
 	case "PRIV":
-		f, e := parsePrivateFrame(reader, flags)
+		f, e := parsePrivateFrame(reader, parseOptions.ParsingMode, flags)
 		optional(f, e)
 	case "TDEN", "TDOR", "TDRC", "TDRL", "TDTG":
-		f, e := parseTimestampFrame(reader, id, flags, parseOptions.ParsingMode)
+		f, e := parseTimestampFrame(reader, parseOptions.ParsingMode, id, flags)
 		optional(f, e)
 	case "POPM":
-		f, e := parsePopularimeterFrame(reader, flags)
+		f, e := parsePopularimeterFrame(reader, parseOptions.ParsingMode, flags)
 		optional(f, e)
 	case "CHAP":
 		f, e := parseChapterFrame(reader, parseOptions, version, flags)
@@ -746,10 +746,10 @@ func parseFrame(reader io.Reader, id FrameId, size uint32, flags FrameFlags, ver
 		s := id.String()
 		switch {
 		case len(s) > 0 && (s[0] == 'T' || s == "GRP1" || s == "MVNM" || s == "MVIN"):
-			f, e := parseTextInformationFrame(reader, id, flags, version)
+			f, e := parseTextInformationFrame(reader, parseOptions.ParsingMode, id, flags, version)
 			optional(f, e)
 		case len(s) > 0 && s[0] == 'W':
-			f, e := parseUrlLinkFrame(reader, id, flags)
+			f, e := parseUrlLinkFrame(reader, parseOptions.ParsingMode, id, flags)
 			optional(f, e)
 		default:
 			f, e := parseBinaryFrame(reader, id, flags)

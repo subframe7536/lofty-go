@@ -13,7 +13,7 @@ import (
 func TestExtendedTextFrameMissingBomMessage(t *testing.T) {
 	// encoding UTF-16, empty description (terminator only), BOM-less content
 	data := []byte{1, 0, 0, 'a', 0}
-	_, err := parseExtendedTextFrame(bytes.NewReader(data), FrameFlags{}, id3v2Version4)
+	_, err := parseExtendedTextFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{}, id3v2Version4)
 	var tde *meta.TextDecodingError
 	if !errors.As(err, &tde) || tde.Message != "UTF-16 string has no byte order mark" {
 		t.Fatalf("error = %v, want the missing-BOM message", err)
@@ -23,7 +23,7 @@ func TestExtendedTextFrameMissingBomMessage(t *testing.T) {
 // The v2.2 picture format is escaped like Rust's `escape_ascii`.
 func TestAttachedPictureV22FormatMessage(t *testing.T) {
 	data := []byte{0, 'G', 'I', 0x01, 3, 0}
-	_, err := parseAttachedPictureFrame(bytes.NewReader(data), FrameFlags{}, id3v2Version2)
+	_, err := parseAttachedPictureFrame(bytes.NewReader(data), meta.ParsingModeStrict, FrameFlags{}, id3v2Version2)
 	var fpe *FrameParseError
 	if !errors.As(err, &fpe) || fpe.Message != `unexpected picture format "GI\x01"` {
 		t.Fatalf("error = %v, want the escaped format", err)

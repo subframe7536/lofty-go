@@ -143,7 +143,7 @@ func parseChapterFrame(reader io.Reader, parseOptions meta.ParseOptions, version
 	if version == id3v2Version2 {
 		return nil, frameParseUnsupportedVersion(version)
 	}
-	idRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+	idRes, err := decodeText(reader, textDecodeOpts(parseOptions.ParsingMode, util.TextEncodingLatin1, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
@@ -279,7 +279,7 @@ func parseChapterTableOfContentsFrame(reader io.Reader, parseOptions meta.ParseO
 	if version == id3v2Version2 {
 		return nil, frameParseUnsupportedVersion(version)
 	}
-	idRes, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+	idRes, err := decodeText(reader, textDecodeOpts(parseOptions.ParsingMode, util.TextEncodingLatin1, true))
 	if err != nil {
 		return nil, frameParseError(meta.None[FrameId](), err)
 	}
@@ -291,7 +291,7 @@ func parseChapterTableOfContentsFrame(reader io.Reader, parseOptions meta.ParseO
 	entryCount := flagBytes[1]
 	var entries []string
 	for i := 0; i < int(entryCount); i++ {
-		entry, err := decodeText(reader, textDecodeOpts(util.TextEncodingLatin1, true))
+		entry, err := decodeText(reader, textDecodeOpts(parseOptions.ParsingMode, util.TextEncodingLatin1, true))
 		if err != nil {
 			return nil, frameParseError(meta.None[FrameId](), err)
 		}

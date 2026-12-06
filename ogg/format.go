@@ -430,7 +430,7 @@ func oggReadTaggedAs(reader io.ReadSeeker, parseOptions meta.ParseOptions, fType
 			if family > 1 {
 				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "invalid channel mapping family"}}
 			}
-			if (family == 0 && props.Channels > 2) || (family == 1 && props.Channels > 8) {
+			if props.Channels == 0 || (family == 0 && props.Channels > 2) || (family == 1 && props.Channels > 8) {
 				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "invalid channel count for mapping family"}}
 			}
 			mask, ok := meta.ChannelMaskFromOpusChannels(props.Channels).Get()

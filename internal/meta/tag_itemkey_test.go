@@ -69,15 +69,15 @@ func parseRustMaps(t *testing.T) map[string][]rustMapEntry {
 // matching entry, its first key) and supported_keys.
 func TestItemKeyMapsMatchRust(t *testing.T) {
 	rust := parseRustMaps(t)
-	if len(rust) != 6 {
-		t.Fatalf("parsed %d Rust maps, want 6", len(rust))
+	if len(rust) != 7 {
+		t.Fatalf("parsed %d Rust maps, want 7", len(rust))
 	}
 	names := map[string]ItemKey{}
 	for k := ItemKey(0); k < ItemKeyUnknown; k++ {
 		names[k.String()] = k
 	}
 	tagFor := map[string]TagType{
-		"AIFF_TEXT_MAP": TagTypeAiffText, "APE_MAP": TagTypeApe, "ID3V2_MAP": TagTypeID3v2,
+		"AIFF_TEXT_MAP": TagTypeAiffText, "APE_MAP": TagTypeApe, "DFF_TEXT_MAP": TagTypeDffText, "ID3V2_MAP": TagTypeID3v2,
 		"ILST_MAP": TagTypeMp4Ilst, "RIFF_INFO_MAP": TagTypeRiffInfo, "VORBIS_MAP": TagTypeVorbisComments,
 	}
 	for mname, ents := range rust {
