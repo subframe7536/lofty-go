@@ -445,25 +445,31 @@ func TestWavWriteId3AppendBeforeTrailingJunk(t *testing.T) {
 func TestWavWriteId3ShortFile(t *testing.T) {
 	wav := wavWith(wavFmtChunk(), riffChunk("data", fillBytes(8, 1), false))
 	var sm *meta.SizeMismatchError
+	var uf *meta.UnknownFormatError
 
-	// Declared size exceeds the file by 2 bytes (fits within the file length)
+	// Declared size exceeds remaining bytes (file_len - 8): mirrors Rust's
+	// Chunks::next, which stops with UnknownFormatError in non-strict mode
+	// and reports SizeMismatchError in strict mode.
 	truncated := wav[:len(wav)-2]
 	err := wavWriteId3v2Chunk(util.NewBytesFile(append([]byte{}, truncated...)), fillBytes(10, 'a'), opts(1024))
 	var fErr *meta.FileEncodingError
+	if !errors.As(err, &fErr) || !errors.As(err, &uf) {
+		t.Fatalf("lenient truncated: err = %v, want FileEncodingError(UnknownFormatError)", err)
+	}
+	strict := opts(1024)
+	strict.ParseOptions.ParsingMode = meta.ParsingModeStrict
+	err = wavWriteId3v2Chunk(util.NewBytesFile(append([]byte{}, truncated...)), fillBytes(10, 'a'), strict)
 	if !errors.As(err, &fErr) || !errors.As(err, &sm) {
-		t.Fatalf("err = %v, want FileEncodingError(SizeMismatchError)", err)
+		t.Fatalf("strict truncated: err = %v, want FileEncodingError(SizeMismatchError)", err)
 	}
 
 	// Far shorter than declared: strict mode reports the mismatch from the
 	// chunk reader, best-attempt treats the missing stream as unknown format.
 	short := []byte("RIFF\x64\x00\x00\x00WAVE")
-	strict := opts(1024)
-	strict.ParseOptions.ParsingMode = meta.ParsingModeStrict
 	err = wavWriteId3v2Chunk(util.NewBytesFile(append([]byte{}, short...)), fillBytes(10, 'a'), strict)
 	if !errors.As(err, &sm) {
 		t.Fatalf("strict: err = %v, want SizeMismatchError", err)
 	}
-	var uf *meta.UnknownFormatError
 	err = wavWriteId3v2Chunk(util.NewBytesFile(append([]byte{}, short...)), fillBytes(10, 'a'), opts(1024))
 	if !errors.As(err, &uf) {
 		t.Fatalf("lenient: err = %v, want UnknownFormatError", err)

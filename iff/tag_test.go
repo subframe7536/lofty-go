@@ -350,9 +350,9 @@ func TestAiffParseComtInvalidPadding(t *testing.T) {
 	aiff = append(aiff, []byte("\x00\x00\x04\x00\x00\x00\x00\x0BQux comment\x00")...)
 	aiff = append(aiff, []byte("NAME\x00\x00\x00\x09Foo title\x00")...)
 
-	// BestAttempt: keep Foo and Bar, drop the rest
+	// BestAttempt: keep Foo, Bar, and Baz (pushed before checking its padding byte), drop Qux
 	parsed := readAiffTextTag(t, aiff)
-	if len(parsed.Comments) != 2 || parsed.Comments[0].Text != "Foo comment" || parsed.Comments[1].Text != "Bar comment" {
+	if len(parsed.Comments) != 3 || parsed.Comments[0].Text != "Foo comment" || parsed.Comments[1].Text != "Bar comment" || parsed.Comments[2].Text != "Baz comment" {
 		t.Fatalf("comments = %v", parsed.Comments)
 	}
 	if v, _ := parsed.Name.Get(); v != "Foo title" {
