@@ -44,11 +44,7 @@ func tiplRoleForItemKey(key meta.ItemKey) (string, bool) {
 func Id3v2TagToTag(input *Id3v2Tag) *meta.Tag {
 	// SplitTag consumes convertible frames from the list it runs on; clone so
 	// that Tag() is non-destructive for callers holding the Id3v2Tag.
-	clone := &Id3v2Tag{
-		flags:           input.flags,
-		originalVersion: input.originalVersion,
-		Frames:          input.Frames.Clone(),
-	}
+	clone := input.clone()
 	remainder, tag := clone.SplitTag()
 	if util.GetGlobalOptions().PreserveFormatSpecificItems && !remainder.IsEmpty() {
 		tag.SetCompanionTag(remainder)
@@ -61,11 +57,7 @@ func Id3v2TagToTag(input *Id3v2Tag) *meta.Tag {
 func Id3v2TagFromTag(input *meta.Tag) *Id3v2Tag {
 	if util.GetGlobalOptions().PreserveFormatSpecificItems {
 		if companion, ok := input.CompanionTag().(*Id3v2Tag); ok && companion != nil {
-			cloned := &Id3v2Tag{
-				flags:           companion.flags,
-				originalVersion: companion.originalVersion,
-				Frames:          companion.Frames.Clone(),
-			}
+			cloned := companion.clone()
 			return cloned.MergeTag(input)
 		}
 	}
@@ -238,12 +230,15 @@ func (t *Id3v2Tag) MergeTag(tag *meta.Tag) *Id3v2Tag {
 	for _, frame := range fromTagItems(tag.Items()) {
 		if frame.ID().String() == "TIPL" {
 			// Extend an existing TIPL frame to retain its encoding/flags
-			if existing, ok := t.Frames.TakeFirst(FrameIdValid("TIPL")).(*KeyValueFrame); ok {
-				if kv, ok := frame.(*KeyValueFrame); ok {
-					existing.KeyValuePairs = append(existing.KeyValuePairs, kv.KeyValuePairs...)
+			if existing := t.Frames.TakeFirst(FrameIdValid("TIPL")); existing != nil {
+				if existingKV, ok := existing.(*KeyValueFrame); ok {
+					if kv, ok := frame.(*KeyValueFrame); ok {
+						existingKV.KeyValuePairs = append(existingKV.KeyValuePairs, kv.KeyValuePairs...)
+					}
+					t.Frames.Push(existingKV)
+					continue
 				}
 				t.Frames.Push(existing)
-				continue
 			}
 		}
 		t.Frames.Push(frame)
