@@ -807,15 +807,15 @@ func mp4ParseStsd(stsd []byte, mode meta.ParsingMode, p *Mp4Properties) error {
 		}
 		switch format {
 		case "mp4a":
-			if err := mp4aProperties(r, p); err != nil {
+			if err := mp4aProperties(r, mode, p); err != nil {
 				return &Mp4ParseError{Source: err}
 			}
 		case "alac":
-			if err := mp4AlacProperties(r, int64(len(stsd)), p); err != nil {
+			if err := mp4AlacProperties(r, int64(len(stsd)), mode, p); err != nil {
 				return &Mp4ParseError{Source: err}
 			}
 		case "fLaC":
-			if err := mp4FlacProperties(r, p); err != nil {
+			if err := mp4FlacProperties(r, mode, p); err != nil {
 				return &Mp4ParseError{Source: err}
 			}
 		case "drms":
@@ -858,9 +858,9 @@ func validAudioObjectType(v uint8) bool {
 }
 
 // mp4aProperties parses the esds descriptor inside an mp4a sample entry.
-func mp4aProperties(r *bytes.Reader, p *Mp4Properties) error {
+func mp4aProperties(r *bytes.Reader, mode meta.ParsingMode, p *Mp4Properties) error {
 	p.Codec = Mp4CodecAAC
-	esds, err := mp4ReadBox(r)
+	esds, err := mp4ReadBoxBound(r, uint64(r.Len()), mode) // #nosec G115 -- bytes.Reader.Len() is a non-negative int
 	if err != nil || esds == nil || string(esds.name[:]) != "esds" {
 		// Rust swallows a missing/unexpected esds (`let Ok(Some(esds))`).
 		return nil
@@ -998,12 +998,12 @@ func mp4aProperties(r *bytes.Reader, p *Mp4Properties) error {
 }
 
 // mp4AlacProperties parses the inner "alac" box of an alac sample entry.
-func mp4AlacProperties(r *bytes.Reader, stsdLen int64, p *Mp4Properties) error {
+func mp4AlacProperties(r *bytes.Reader, stsdLen int64, mode meta.ParsingMode, p *Mp4Properties) error {
 	// The entire stsd buffer must be exactly 80 bytes
 	if stsdLen != 80 {
 		return nil
 	}
-	alac, err := mp4ReadBox(r)
+	alac, err := mp4ReadBoxBound(r, uint64(r.Len()), mode) // #nosec G115 -- bytes.Reader.Len() is a non-negative int
 	if err != nil || alac == nil || string(alac.name[:]) != "alac" {
 		// Rust swallows a missing/unexpected alac (`let Ok(Some(alac))`).
 		return nil
@@ -1044,9 +1044,12 @@ func mp4AlacProperties(r *bytes.Reader, stsdLen int64, p *Mp4Properties) error {
 }
 
 // mp4FlacProperties parses the dfLa STREAMINFO of a fLaC sample entry.
-func mp4FlacProperties(r *bytes.Reader, p *Mp4Properties) error {
+func mp4FlacProperties(r *bytes.Reader, mode meta.ParsingMode, p *Mp4Properties) error {
 	p.Codec = Mp4CodecFLAC
-	dfla, err := mp4ReadBox(r)
+	if r.Len() == 0 {
+		return nil
+	}
+	dfla, err := mp4ReadBoxBound(r, uint64(r.Len()), mode) // #nosec G115 -- bytes.Reader.Len() is a non-negative int
 	if err != nil {
 		// Rust's `let Some(dfla) = stsd.next()?` propagates header errors but
 		// accepts a missing atom.
