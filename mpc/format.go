@@ -270,38 +270,27 @@ func musepackFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) 
 	}
 
 	p := &file.Properties
-	var sig [3]byte
-	if _, err := io.ReadFull(reader, sig[:]); err != nil {
+	var hdr [4]byte
+	if _, err := io.ReadFull(reader, hdr[:]); err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	}
 	isSV8 := false
-	if bytes.Equal(sig[:], mpckPreamble[:3]) {
-		var sig2 [1]byte
-		if _, err := io.ReadFull(reader, sig2[:]); err != nil {
+	switch {
+	case bytes.Equal(hdr[:], mpckPreamble):
+		isSV8 = true
+		file.streamVersion = MpcStreamVersionSv8
+	case bytes.Equal(hdr[:3], []byte("MP+")):
+		file.streamVersion = MpcStreamVersionSv7
+		if _, err := reader.Seek(-1, io.SeekCurrent); err != nil {
 			return nil, &meta.FileParseError{Source: err}
 		}
-		if sig2[0] == 'K' {
-			isSV8 = true
-		} else {
-			// Rust: a non-"MPCK" 4-byte signature falls through to the
-			// SV4-6 raw-header path after seeking back. Rewind to the
-			// header start and re-read the first 3 bytes into sig.
-			if _, err := reader.Seek(-4, io.SeekCurrent); err != nil {
-				return nil, &meta.FileParseError{Source: err}
-			}
-			if _, err := io.ReadFull(reader, sig[:]); err != nil {
-				return nil, &meta.FileParseError{Source: err}
-			}
-		}
-	}
-	switch {
-	case isSV8:
-		file.streamVersion = MpcStreamVersionSv8
-	case bytes.Equal(sig[:], []byte("MP+")):
-		file.streamVersion = MpcStreamVersionSv7
 	default:
 		file.streamVersion = MpcStreamVersionSv4to6
+		if _, err := reader.Seek(-1, io.SeekCurrent); err != nil {
+			return nil, &meta.FileParseError{Source: err}
+		}
 	}
+	sig := hdr[:3]
 	if isSV8 {
 		// Rust's SV8 `version()` is the Stream Header's stream_version, which
 		// stays 0 when no SH packet is read.
