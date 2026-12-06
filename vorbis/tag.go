@@ -985,6 +985,24 @@ func PadMetadataPacket(packet []byte, preferredPadding uint32) []byte {
 	return append(packet, make([]byte, padded-cur)...)
 }
 
+func padMetadataPacketChecked(packet []byte, preferredPadding uint32) ([]byte, error) {
+	if preferredPadding == 0 {
+		return packet, nil
+	}
+	const boundary = 255 * 32
+	cur := int64(len(packet))
+	padded := (cur + int64(preferredPadding) + boundary - 1) / boundary * boundary
+	padLen := padded - cur
+	if padLen > math.MaxInt {
+		return nil, &meta.TooMuchDataError{}
+	}
+	pad, err := util.TryByteSlice(int(padLen))
+	if err != nil {
+		return nil, err
+	}
+	return append(packet, pad...), nil
+}
+
 // VorbisCommentsParseError is returned when Vorbis comments fail to parse.
 type VorbisCommentsParseError struct {
 	Message string
@@ -1125,9 +1143,14 @@ func (t *VorbisCommentsTag) DumpTo(writer io.Writer, writeOptions meta.WriteOpti
 	if err != nil {
 		return &meta.TagEncodingError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err}
 	}
-	data = PadMetadataPacket(data, writeOptions.PreferredPadding)
-	_, err = writer.Write(data)
-	return err
+	data, err = padMetadataPacketChecked(data, writeOptions.PreferredPadding)
+	if err != nil {
+		return &meta.TagEncodingError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err}
+	}
+	if _, err := writer.Write(data); err != nil {
+		return &meta.TagEncodingError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err}
+	}
+	return nil
 }
 
 func init() {

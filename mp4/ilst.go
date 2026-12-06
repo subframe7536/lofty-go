@@ -560,10 +560,12 @@ func (l *Ilst) CloneCompanion() any { return l.clone() }
 func (l *Ilst) DumpTo(writer io.Writer, writeOptions meta.WriteOptions) error {
 	data, err := encodeIlst(l)
 	if err != nil {
-		return &meta.FileEncodingError{Source: err}
+		return &meta.TagEncodingError{TagType: meta.TagTypeMp4Ilst, HasTagType: true, Source: err}
 	}
-	_, err = writer.Write(data)
-	return err
+	if _, err := writer.Write(data); err != nil {
+		return &meta.TagEncodingError{TagType: meta.TagTypeMp4Ilst, HasTagType: true, Source: err}
+	}
+	return nil
 }
 
 // encodeIlst encodes the `ilst` atom (with header), returning nil for empty tags.

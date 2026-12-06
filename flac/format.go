@@ -312,14 +312,14 @@ func (f *FlacFile) GetProperties() *meta.FileProperties {
 
 // ContainsTag implements meta.AudioFile.
 func (f *FlacFile) ContainsTag() bool {
-	return f.VorbisComments.IsSome() || f.ID3v2.IsSome() || len(f.pictures) > 0
+	return f.VorbisComments.IsSome() || f.ID3v2.IsSome()
 }
 
 // ContainsTagType implements meta.AudioFile.
 func (f *FlacFile) ContainsTagType(tagType meta.TagType) bool {
 	switch tagType {
 	case meta.TagTypeVorbisComments:
-		return f.VorbisComments.IsSome() || len(f.pictures) > 0
+		return f.VorbisComments.IsSome()
 	case meta.TagTypeID3v2:
 		return f.ID3v2.IsSome()
 	}
@@ -422,7 +422,10 @@ func flacWriteScan(file meta.FileLike, parseOptions meta.ParseOptions) (*flacSca
 	}
 	// We don't need the ID3v2 tag, but locating it leaves the reader at its end
 	if _, err := id3v2.LocateId3v2(file, false, parseOptions); err != nil {
-		return nil, &meta.FileEncodingError{Source: err}
+		return nil, &meta.FileEncodingError{
+			FileType: meta.FileTypeFlac,
+			Source:   &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err},
+		}
 	}
 
 	// Rust maps these through `FileParseError`, which converts into a
@@ -561,14 +564,14 @@ func flacWriteVorbisCommentsPics(file meta.FileLike, vc *vorbis.VorbisCommentsTa
 func flacWriteBlocksAt(file meta.FileLike, scan *flacScanMetadata, vc *vorbis.VorbisCommentsTag, writeVC bool, pics []meta.PictureInfoPair, writeOptions meta.WriteOptions) error {
 	// FLAC stores its comments in a block whose body excludes pictures (those
 	// get their own PICTURE blocks), unlike Ogg's METADATA_BLOCK_PICTURE.
-	vcData, err := vorbis.EncodeVorbisCommentsItems(vc)
-	if err != nil {
-		return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err}}
-	}
 	kept := scan.kept
 	if writeVC {
+		vcData, err := vorbis.EncodeVorbisCommentsItems(vc)
+		if err != nil {
+			return &meta.FileEncodingError{FileType: meta.FileTypeFlac, Source: &meta.TagEncodingError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err}}
+		}
 		if len(vcData) > flacMaxBlockSize {
-			return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
+			return &meta.FileEncodingError{FileType: meta.FileTypeFlac, Source: &meta.TooMuchDataError{}}
 		}
 		kept = append(kept, (&flacBlock{ty: blockIDVorbisComment, content: vcData}).marshal(false))
 	}

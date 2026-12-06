@@ -41,6 +41,10 @@ type DsfProperties struct {
 
 // FileProperties converts to generic [FileProperties].
 func (p DsfProperties) FileProperties() meta.FileProperties {
+	channelMask := p.ChannelMask
+	if m, ok := channelMask.Get(); ok && m == 0 {
+		channelMask = meta.None[meta.ChannelMask]()
+	}
 	return meta.NewFileProperties(
 		p.Duration,
 		meta.Some(p.OverallBitrate),
@@ -48,7 +52,7 @@ func (p DsfProperties) FileProperties() meta.FileProperties {
 		meta.Some(p.SampleRate),
 		meta.Some(p.BitDepth),
 		meta.Some(p.Channels),
-		p.ChannelMask,
+		channelMask,
 	)
 }
 

@@ -813,9 +813,9 @@ func FindLyrics3(reader io.ReadSeeker, read bool, parseOptions meta.ParseOptions
 	}
 	if !found {
 		if version == 2 {
-			return 0, 0, nil, false, &Lyrics3v2ParseError{Source: &meta.FakeTagError{}}
+			return 0, 0, nil, false, &meta.TagParseError{TagType: meta.TagTypeLyrics3v2, HasTagType: true, Source: &Lyrics3v2ParseError{Source: &meta.FakeTagError{}}}
 		}
-		return 0, 0, nil, false, &Lyrics3ParseError{Source: &meta.FakeTagError{}}
+		return 0, 0, nil, false, &meta.TagParseError{TagType: meta.TagTypeLyrics3, HasTagType: true, Source: &Lyrics3ParseError{Source: &meta.FakeTagError{}}}
 	}
 	start, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -839,13 +839,13 @@ func FindLyrics3(reader io.ReadSeeker, read bool, parseOptions meta.ParseOptions
 		if version == 2 {
 			t, err := ParseLyrics3v2Tag(content, parseOptions)
 			if err != nil {
-				return 0, 0, nil, false, err
+				return 0, 0, nil, false, &meta.TagParseError{TagType: meta.TagTypeLyrics3v2, HasTagType: true, Source: err}
 			}
 			tag = t
 		} else {
 			t, err := ParseLyrics3Tag(content)
 			if err != nil {
-				return 0, 0, nil, false, err
+				return 0, 0, nil, false, &meta.TagParseError{TagType: meta.TagTypeLyrics3, HasTagType: true, Source: err}
 			}
 			tag = t
 		}

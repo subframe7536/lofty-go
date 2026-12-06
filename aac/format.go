@@ -171,6 +171,14 @@ func findNextFrame(reader io.ReadSeeker, parseMode meta.ParsingMode) (*adtsHeade
 
 // AacFileReadFrom reads an [AacFile] from a reader.
 func AacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*AacFile, error) {
+	f, err := aacFileReadFrom(reader, parseOptions)
+	if err != nil {
+		return nil, meta.WithFileType(err, meta.FileTypeAac)
+	}
+	return f, nil
+}
+
+func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*AacFile, error) {
 	var file AacFile
 
 	// Skip any invalid padding

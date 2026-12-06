@@ -217,7 +217,7 @@ func (h Id3v2Header) FullTagSize() uint32 {
 func ParseId3v2HeaderRaw(reader io.Reader) (Id3v2Header, error) {
 	var b [10]byte
 	if _, err := io.ReadFull(reader, b[:]); err != nil {
-		return Id3v2Header{}, err
+		return Id3v2Header{}, &Id3v2ParseError{Source: err}
 	}
 	if !bytes.Equal(b[:3], []byte("ID3")) {
 		return Id3v2Header{}, &Id3v2ParseError{Source: &meta.FakeTagError{}}
@@ -883,7 +883,7 @@ func LocateId3v2(reader io.ReadSeeker, read bool, parseOptions meta.ParseOptions
 		return nil, err
 	}
 
-	scanLimit := int64(parseOptions.MaxJunkBytes) + 3
+	scanLimit := int64(max(parseOptions.MaxJunkBytes, 0)) + 3
 	offset, found, err := util.ChunkedScan(reader, 2, scanLimit,
 		func(window []byte) int { return bytes.Index(window, []byte("ID3")) })
 	if err != nil {
