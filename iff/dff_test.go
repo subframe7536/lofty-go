@@ -2,6 +2,7 @@ package iff_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"os"
 	"strings"
@@ -404,5 +405,121 @@ func TestDffChannelMask(t *testing.T) {
 	}
 	if got := ChannelMaskFromDffLoudspeakerConfig(1); got.IsSome() {
 		t.Fatalf("config 1 = %v, want None", got)
+	}
+}
+
+func dffBuildChunk(fourcc string, payload []byte) []byte {
+	var out []byte
+	out = append(out, fourcc...)
+	out = binary.BigEndian.AppendUint64(out, uint64(len(payload)))
+	out = append(out, payload...)
+	if len(payload)%2 != 0 {
+		out = append(out, 0)
+	}
+	return out
+}
+
+func TestDffInvalidSubChunkKeepsParentAligned(t *testing.T) {
+	// PROP -> SND  -> valid FS   + invalid FourCC sub-chunk, followed by top-level DSD  + DIIN
+	var propPayload []byte
+	propPayload = append(propPayload, "SND "...)
+	fsData := binary.BigEndian.AppendUint32(nil, 2822400)
+	propPayload = append(propPayload, dffBuildChunk("FS  ", fsData)...)
+	// Invalid FourCC (0x01 0x02 0x03 0x04) + trailing bytes inside PROP
+	propPayload = append(propPayload, 0x01, 0x02, 0x03, 0x04, 0, 0, 0, 0, 0, 0, 0, 4, 0xAA, 0xBB, 0xCC, 0xDD)
+
+	var diinPayload []byte
+	artistPayload := append(binary.BigEndian.AppendUint32(nil, 4), "Test"...)
+	diinPayload = append(diinPayload, dffBuildChunk("DIAR", artistPayload)...)
+
+	var body []byte
+	body = append(body, "DSD "...)
+	body = append(body, dffBuildChunk("PROP", propPayload)...)
+	body = append(body, dffBuildChunk("DSD ", []byte{0, 0, 0, 0})...)
+	body = append(body, dffBuildChunk("DIIN", diinPayload)...)
+
+	var doc []byte
+	doc = append(doc, "FRM8"...)
+	doc = binary.BigEndian.AppendUint64(doc, uint64(len(body)))
+	doc = append(doc, body...)
+
+	po := NewParseOptions()
+	po.ParsingMode = ParsingModeBestAttempt
+	f, err := iff.DffFileReadFrom(bytes.NewReader(doc), po)
+	if err != nil {
+		t.Fatalf("DffFileReadFrom failed: %v", err)
+	}
+	if f.Properties.SampleRate != 2822400 {
+		t.Fatalf("SampleRate = %d, want 2822400", f.Properties.SampleRate)
+	}
+	tc, ok := f.TextChunks.Get()
+	if !ok {
+		t.Fatal("expected DIIN TextChunks after PROP with invalid sub-chunk")
+	}
+	if a, _ := tc.Artist(); a != "Test" {
+		t.Fatalf("artist = %q, want Test", a)
+	}
+}
+
+func TestDffShortId3ChunkAndSaveFilePreservesFlags(t *testing.T) {
+	// Short (< 10 byte) ID3 chunk should be ignored in BestAttempt and fail in Strict.
+	var body []byte
+	body = append(body, "DSD "...)
+	body = append(body, dffBuildChunk("DSD ", []byte{0, 0, 0, 0})...)
+	body = append(body, dffBuildChunk("ID3 ", []byte("short"))...)
+
+	var doc []byte
+	doc = append(doc, "FRM8"...)
+	doc = binary.BigEndian.AppendUint64(doc, uint64(len(body)))
+	doc = append(doc, body...)
+
+	po := NewParseOptions()
+	po.ReadProperties = false
+	po.ParsingMode = ParsingModeBestAttempt
+	f, err := iff.DffFileReadFrom(bytes.NewReader(doc), po)
+	if err != nil {
+		t.Fatalf("BestAttempt short ID3 chunk failed: %v", err)
+	}
+	if f.ID3v2.IsSome() {
+		t.Fatal("expected short ID3 chunk to be skipped in BestAttempt")
+	}
+
+	po.ParsingMode = ParsingModeStrict
+	if _, err := iff.DffFileReadFrom(bytes.NewReader(doc), po); err == nil {
+		t.Fatal("expected Strict error for short ID3 chunk")
+	}
+
+	// SaveFile must preserve Id3v2Tag flags (e.g. Footer) by calling Id3v2Tag.SaveTo.
+	file := dffTempFile(t, "tests/files/assets/minimal/full_test.dff")
+	f2, err := iff.DffFileReadFrom(file, NewParseOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id3 := id3v2.NewId3v2Tag()
+	id3.SetTitle("Flagged Title")
+	flags := id3.Flags()
+	flags.Footer = true
+	id3.SetFlags(flags)
+	f2.ID3v2 = Some(id3)
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if err := f2.SaveFile(file, NewWriteOptions()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	f3, err := iff.DffFileReadFrom(file, NewParseOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := f3.ID3v2.Get()
+	if !ok {
+		t.Fatal("expected ID3v2 tag after SaveFile")
+	}
+	if !got.Flags().Footer {
+		t.Fatal("expected Footer flag to be preserved by DffFile.SaveFile")
 	}
 }

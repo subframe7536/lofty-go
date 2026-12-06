@@ -374,8 +374,10 @@ func (t *DffTextTag) SaveTo(file meta.FileLike, writeOptions meta.WriteOptions) 
 	if err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
-	if !vf.Format().TagSupport(meta.TagTypeDffText).IsWritable() {
-		return &meta.FileEncodingError{FileType: vf.Format(), Source: &meta.UnsupportedTagError{}}
+	format := vf.Format()
+	support := format.TagSupport(meta.TagTypeDffText)
+	if support == meta.TagSupportUnsupported || (!support.IsWritable() && !t.IsEmpty()) {
+		return &meta.FileEncodingError{FileType: format, Source: &meta.UnsupportedTagError{}}
 	}
 	return dffWriteTextChunks(vf.File(), t, writeOptions)
 }
@@ -463,12 +465,12 @@ func (f *DffFile) Conflicts() [][2]meta.TagType { return nil }
 // SaveFile saves all tags in the file to a [meta.FileLike].
 func (f *DffFile) SaveFile(file meta.FileLike, wo meta.WriteOptions) error {
 	if t, ok := f.TextChunks.Get(); ok {
-		if err := dffWriteTextChunks(file, t, wo); err != nil {
+		if err := t.SaveTo(file, wo); err != nil {
 			return err
 		}
 	}
 	if t, ok := f.ID3v2.Get(); ok {
-		if err := dffWriteId3v2(file, t.Tag(), wo); err != nil {
+		if err := t.SaveTo(file, wo); err != nil {
 			return err
 		}
 	}
@@ -573,12 +575,10 @@ func (c *iffChunks64) next(mode meta.ParsingMode) (*iffChunk64, error) {
 		return nil, nil
 	}
 	startPos := c.totalSize - c.remainingSize
-	var hdr [iffChunkHeader64Size]byte
-	if _, err := io.ReadFull(c.reader, hdr[:]); err != nil {
+	var fourcc [4]byte
+	if _, err := io.ReadFull(c.reader, fourcc[:]); err != nil {
 		return nil, err
 	}
-	var fourcc [4]byte
-	copy(fourcc[:], hdr[:4])
 	if !validFourCC(fourcc) {
 		c.remainingSize = 0
 		if mode == meta.ParsingModeStrict {
@@ -586,7 +586,11 @@ func (c *iffChunks64) next(mode meta.ParsingMode) (*iffChunk64, error) {
 		}
 		return nil, nil
 	}
-	size := binary.BigEndian.Uint64(hdr[4:12])
+	var sizeBuf [8]byte
+	if _, err := io.ReadFull(c.reader, sizeBuf[:]); err != nil {
+		return nil, err
+	}
+	size := binary.BigEndian.Uint64(sizeBuf[:])
 	c.remainingSize -= iffChunkHeader64Size
 	if size > c.remainingSize {
 		c.remainingSize = 0
@@ -670,19 +674,36 @@ func (ch *iffChunk64) readString(size uint64) (string, error) {
 	return util.Utf8Decode(b)
 }
 
-func (ch *iffChunk64) subChunks() *iffChunks64 {
-	return newIffChunks64(ch.parent.reader, ch.parent.curChunkRem)
+func (ch *iffChunk64) Seek(offset int64, whence int) (int64, error) {
+	if whence != io.SeekCurrent {
+		return 0, errors.New("iffChunk64: only io.SeekCurrent is supported")
+	}
+	pos, err := ch.parent.reader.Seek(offset, io.SeekCurrent)
+	if err != nil {
+		return pos, err
+	}
+	if offset >= 0 {
+		u := uint64(offset) // #nosec G115 -- guarded by offset >= 0
+		if u >= ch.parent.curChunkRem {
+			ch.parent.curChunkRem = 0
+		} else {
+			ch.parent.curChunkRem -= u
+		}
+		if u >= ch.parent.remainingSize {
+			ch.parent.remainingSize = 0
+		} else {
+			ch.parent.remainingSize -= u
+		}
+	} else {
+		u := uint64(-offset) // #nosec G115 -- guarded by offset < 0
+		ch.parent.curChunkRem += u
+		ch.parent.remainingSize += u
+	}
+	return pos, nil
 }
 
-func (ch *iffChunk64) syncFromSub(sub *iffChunks64) {
-	consumed := sub.totalSize - sub.remainingSize
-	if consumed >= ch.parent.curChunkRem {
-		ch.parent.remainingSize -= ch.parent.curChunkRem
-		ch.parent.curChunkRem = 0
-	} else {
-		ch.parent.curChunkRem -= consumed
-		ch.parent.remainingSize -= consumed
-	}
+func (ch *iffChunk64) subChunks() *iffChunks64 {
+	return newIffChunks64(ch, ch.parent.curChunkRem)
 }
 
 func (ch *iffChunk64) id3Chunk(parseOptions meta.ParseOptions) (*id3v2.Id3v2Tag, error) {
@@ -690,8 +711,14 @@ func (ch *iffChunk64) id3Chunk(parseOptions meta.ParseOptions) (*id3v2.Id3v2Tag,
 	if err != nil {
 		return nil, err
 	}
+	if len(raw) < 10 {
+		if parseOptions.ParsingMode == meta.ParsingModeStrict {
+			return nil, &meta.FakeTagError{}
+		}
+		return nil, nil
+	}
 	r := bytes.NewReader(raw)
-	header, err := id3v2.ParseId3v2HeaderRaw(r)
+	header, err := id3v2.ParseId3v2Header(r, parseOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -865,7 +892,6 @@ func dffParsePropChunk(chunk *iffChunk64, props *DffProperties, mode meta.Parsin
 		return nil
 	}
 	sub := chunk.subChunks()
-	defer chunk.syncFromSub(sub)
 	for {
 		sc, err := sub.next(mode)
 		if err != nil {
@@ -925,7 +951,6 @@ func dffParseDstChunk(chunk *iffChunk64, mode meta.ParsingMode) (dffAudioDataInf
 	hasFrames := false
 
 	sub := chunk.subChunks()
-	defer chunk.syncFromSub(sub)
 	for {
 		sc, err := sub.next(mode)
 		if err != nil {
@@ -1059,7 +1084,6 @@ func dffParseComments(chunk *iffChunk64, comments *[]DffComment, parseOptions me
 
 func dffParseMasterInfo(textChunks *DffTextTag, chunk *iffChunk64, mode meta.ParsingMode) error {
 	sub := chunk.subChunks()
-	defer chunk.syncFromSub(sub)
 	for {
 		sc, err := sub.next(mode)
 		if err != nil {
@@ -1288,7 +1312,6 @@ func dffFindExistingChunks(file meta.FileLike, parseOptions meta.ParseOptions) (
 					})
 				}
 			}
-			chunk.syncFromSub(sub)
 			if err := chunks.skip(); err != nil {
 				return dffExistingChunks{}, err
 			}
