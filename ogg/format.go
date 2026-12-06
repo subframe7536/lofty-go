@@ -419,7 +419,7 @@ func oggReadTaggedAs(reader io.ReadSeeker, parseOptions meta.ParseOptions, fType
 			// Rust reads these fields through a byte reader — a truncated
 			// OpusHead errors.
 			if len(ident) < 19 {
-				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "truncated OpusHead"}}
+				return nil, nil, &meta.FileParseError{FileType: fType, Source: &OggParseError{Message: "truncated OpusHead"}}
 			}
 			props.Version = uint32(ident[8])
 			props.Channels = ident[9]
@@ -428,16 +428,16 @@ func oggReadTaggedAs(reader io.ReadSeeker, parseOptions meta.ParseOptions, fType
 			props.OutputGainDb = float32(int16(binary.LittleEndian.Uint16(ident[16:]))) / 256 // #nosec G115 -- bit-preserving conversion equivalent to Rust `read_i16`; mirrors upstream
 			family := ident[18]
 			if family > 1 {
-				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "invalid channel mapping family"}}
+				return nil, nil, &meta.FileParseError{FileType: fType, Source: &OggParseError{Message: "invalid channel mapping family"}}
 			}
 			if props.Channels == 0 || (family == 0 && props.Channels > 2) || (family == 1 && props.Channels > 8) {
-				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "invalid channel count for mapping family"}}
+				return nil, nil, &meta.FileParseError{FileType: fType, Source: &OggParseError{Message: "invalid channel count for mapping family"}}
 			}
 			mask, ok := meta.ChannelMaskFromOpusChannels(props.Channels).Get()
 			if !ok {
 				// Rust's `expect` cannot fail after the family checks; a
 				// channel count of 0 lands here instead.
-				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "invalid channel count"}}
+				return nil, nil, &meta.FileParseError{FileType: fType, Source: &OggParseError{Message: "invalid channel count"}}
 			}
 			props.ChannelMask = meta.Some(mask)
 			// Rust reports `input_sample_rate`; duration still uses 48kHz.
@@ -445,16 +445,16 @@ func oggReadTaggedAs(reader io.ReadSeeker, parseOptions meta.ParseOptions, fType
 		case meta.FileTypeSpeex:
 			// The Speex header is a fixed 80-byte structure.
 			if len(ident) < 80 {
-				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "header packet too small"}}
+				return nil, nil, &meta.FileParseError{FileType: fType, Source: &OggParseError{Message: "header packet too small"}}
 			}
 			props.Version = binary.LittleEndian.Uint32(ident[28:])
 			if props.Version > 1 {
-				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "unknown speex stream version"}}
+				return nil, nil, &meta.FileParseError{FileType: fType, Source: &OggParseError{Message: "unknown speex stream version"}}
 			}
 			props.SampleRate = binary.LittleEndian.Uint32(ident[36:])
 			props.Mode = binary.LittleEndian.Uint32(ident[40:])
 			if channels := binary.LittleEndian.Uint32(ident[48:]); channels != 1 && channels != 2 {
-				return nil, nil, &meta.FileParseError{Source: &OggParseError{Message: "found invalid channel count, must be mono or stereo"}}
+				return nil, nil, &meta.FileParseError{FileType: fType, Source: &OggParseError{Message: "found invalid channel count, must be mono or stereo"}}
 			} else {
 				props.Channels = uint8(channels)
 			}
@@ -687,6 +687,7 @@ func oggPaginate(packets [][]byte, serial uint32, abgp uint64, flags byte) []*Og
 			headerType: htype,
 			granulePos: granule,
 			serial:     serial,
+			sequence:   uint32(len(pages)), // #nosec G115 -- page count fits in uint32
 			segments:   segs,
 			data:       pageContent,
 		})
@@ -839,8 +840,13 @@ func oggWriteVorbisCommentsImpl(file meta.FileLike, ft meta.FileType, writeOptio
 	// Pad the comment packet, aligned to written-page boundaries
 	if pp := writeOptions.PreferredPadding; pp > 0 {
 		const boundary = 255 * oggMaxWrittenSegmentCount
-		padded := ((len(newComment) + int(pp) + boundary - 1) / boundary) * boundary
-		newComment = append(newComment, make([]byte, padded-len(newComment))...)
+		cur := int64(len(newComment))
+		padded := ((cur + int64(pp) + boundary - 1) / boundary) * boundary
+		pad, err := util.TryByteSlice(int(padded - cur))
+		if err != nil {
+			return &meta.FileEncodingError{FileType: ft, Source: &meta.TagEncodingError{TagType: meta.TagTypeVorbisComments, HasTagType: true, Source: err}}
+		}
+		newComment = append(newComment, pad...)
 	}
 	packets[1] = newComment
 
