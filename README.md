@@ -62,17 +62,17 @@ and guarded by a mutex. Call `ApplyGlobalOptions` during application initializat
 
 | Format | Tags | Read | Write |
 |---|---|---|---|
-| MP3 (MPEG) | ID3v1, ID3v2 (2.2/2.3/2.4), Lyrics3 v1/v2, APEv2 | ✅ | ✅ |
-| FLAC | Vorbis comments, pictures, ID3v2 | ✅ | ✅ |
+| MP3 / MP2 / MP1 (MPEG) | ID3v1, ID3v2 (2.2/2.3/2.4), Lyrics3 v1/v2, APEv2 | ✅ | ✅ |
+| FLAC | Vorbis comments, pictures, ID3v2 (read-only) | ✅ | ✅ |
 | Ogg Vorbis / Opus / Speex | Vorbis comments | ✅ | ✅ |
 | MP4 / M4A | `ilst` atoms (incl. freeform `----`) | ✅ | ✅ |
 | WAV (RIFF) | RIFF INFO, ID3v2 chunk | ✅ | ✅ |
 | AIFF | text chunks, COMT comments, ID3v2 | ✅ | ✅ |
-| APE | APEv2, ID3v1 | ✅ | ✅ |
-| ADTS/AAC | ID3v2 | ✅ | ✅ |
+| APE | APEv2, ID3v1, ID3v2 (read-only) | ✅ | ✅ |
+| ADTS/AAC | ID3v1, ID3v2 | ✅ | ✅ |
 | DFF (DSDIFF) | DIIN/DIAR/DITI, COMT comments, ID3v2 | ✅ | ✅ |
 | DSF | ID3v2 | ✅ | ✅ |
-| Musepack (SV7–SV8) | APEv2 | ✅ | ✅ |
+| Musepack (SV4–SV8) | APEv2, ID3v1 (read-only), ID3v2 (read-only) | ✅ | ✅ |
 | WavPack | APEv2, ID3v1 | ✅ | ✅ |
 
 Audio properties (duration, bitrate, sample rate, channels, bit depth,
@@ -88,8 +88,9 @@ codec details) are parsed per format.
 | `Tag.InsertText(key, s)` / `GetString(key)` / `Items()` | generic item access via `ItemKey*` |
 | `Tag.SaveToPath(path, opts)` | write one tag back to a file |
 | `lofty.BoundTaggedFileFrom(file, opts)` → `btf.Save(opts)` | bound write (file + tags together) |
-| `lofty.SaveToPath(path, f, tagType, opts)` / `RemoveTagFromPath` | AudioFile-level write/remove |
-| `lofty.NewParseOptions() / NewWriteOptions()` | strict/relaxed parsing, padding, etc. |
+| `lofty.SaveToPath(path, f AudioFile, writeOptions)` | write all tags of an `AudioFile` |
+| `lofty.RemoveTagFromPath(path, tagType)` | remove one tag type (no options argument) |
+| `lofty.NewParseOptions() / NewWriteOptions()` | strict/relaxed parsing, padding, etc. Always start options from these constructors; a zero-value struct does not carry the defaults |
 
 `Option[T]` mirrors Rust's `Option` (`Some`/`None`/`IsSome`/`IsNone`);
 `Timestamp`, `Popularimeter`, `Picture`, `ChannelMask`, `Lang` mirror the
