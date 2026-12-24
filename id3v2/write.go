@@ -27,11 +27,22 @@ func createTag(flags Id3v2TagFlags, frames []Frame, writeOptions meta.WriteOptio
 	var id3v2 bytes.Buffer
 	id3v2.WriteString("ID3")
 	id3v2.Write([]byte{4, 0})
-	id3v2.WriteByte(flags.asId3v24Byte())
+	// The writer never unsynchronises the content, so the unsynchronisation
+	// bit must not be written. Deviation from upstream: Rust writes it as
+	// given, which makes other readers corrupt any 0xFF 0x00 pairs they find.
+	flags.Unsynchronisation = false
+	hasExtendedHeader := flags.Crc || flags.Restrictions != nil
+	headerFlags := flags.asId3v24Byte()
+	if hasExtendedHeader {
+		// Deviation from upstream: Rust writes the extended header without
+		// setting this bit (0x40), so readers treat it as frame data.
+		headerFlags |= 0x40
+	}
+	id3v2.WriteByte(headerFlags)
 	id3v2.Write([]byte{0, 0, 0, 0}) // Tag size (filled in later)
 
 	var extendedHeaderSize uint32
-	if flags.Crc || flags.Restrictions != nil {
+	if hasExtendedHeader {
 		// Structure of v4 extended header:
 		// Size (4) | Number of flag bytes (1) | Flags (1) | extra data
 		id3v2.Write([]byte{0, 0, 0, 0, 0, 0})
@@ -85,12 +96,12 @@ func createTag(flags Id3v2TagFlags, frames []Frame, writeOptions meta.WriteOptio
 		const crcPos = 16
 		contentStart := crcPos + 6
 		if flags.Restrictions != nil {
-			contentStart += 3
+			// Restrictions data is 2 bytes (length + restrictions byte).
+			// Deviation from upstream: Rust adds 3 here, so it hashes from
+			// byte 25 instead of 24 and skips the first content byte.
+			contentStart += 2
 		}
-		// Rust's offsets overshoot the content start by one byte when
-		// restrictions are present (it hashes from byte 25, not 24); the same
-		// offset is kept for byte parity, clamped so a tag with no content
-		// after it cannot slice out of range.
+		// Clamped so a tag with no content after it cannot slice out of range.
 		var crcContent []byte
 		if contentStart <= len(out) {
 			crcContent = out[contentStart:]
@@ -119,7 +130,17 @@ func createTagV3(flags Id3v2TagFlags, frames []Frame, writeOptions meta.WriteOpt
 	var id3v2 bytes.Buffer
 	id3v2.WriteString("ID3")
 	id3v2.Write([]byte{3, 0})
-	id3v2.WriteByte(flags.asId3v23Byte())
+	// ID3v2.3 has no footer; Rust writes the (undefined) footer bit and a
+	// footer anyway. The unsynchronisation bit is dropped for the same reason
+	// as in [createTag]: the content is never unsynchronised.
+	flags.Footer = false
+	flags.Unsynchronisation = false
+	headerFlags := flags.asId3v23Byte()
+	if flags.Crc {
+		// Deviation from upstream: the extended header bit (0x40) is set.
+		headerFlags |= 0x40
+	}
+	id3v2.WriteByte(headerFlags)
 	id3v2.Write([]byte{0, 0, 0, 0})
 
 	if flags.Crc {
@@ -131,9 +152,12 @@ func createTagV3(flags Id3v2TagFlags, frames []Frame, writeOptions meta.WriteOpt
 		id3v2.Write(tmp[:2])
 		id3v2.Write([]byte{0, 0, 0, 0, 0, 0, 0, 0})
 	}
+	// Deviation from upstream: the tag size must cover the whole extended
+	// header, including its 4-byte size field (14 bytes in total); Rust passes
+	// 10, leaving the tag size 4 bytes short.
 	var extendedHeaderSize uint32
 	if flags.Crc {
-		extendedHeaderSize = 10
+		extendedHeaderSize = 14
 	}
 
 	headerLen := id3v2.Len()
@@ -369,6 +393,13 @@ func writeFrame(w io.Writer, name string, flags FrameFlags, value []byte, writeO
 	if flags.Encryption.IsSome() {
 		return writeEncrypted(w, name, value, flags, writeOptions)
 	}
+	// Deviation from upstream: the content is always written plain, so the
+	// compression and unsynchronisation flags (and a data length indicator,
+	// whose 4 bytes are never written here) must not be set. Rust keeps them
+	// from the parsed frame, producing frames that claim to be compressed.
+	flags.Compression = false
+	flags.Unsynchronisation = false
+	flags.DataLengthIndicator = meta.None[uint32]()
 	length := uint32(len(value)) // #nosec G115 -- mirrors Rust `value.len() as u32` cast; truncation is intentional parity
 	isGrouping := flags.GroupingIdentity.IsSome()
 	if isGrouping {
@@ -393,8 +424,14 @@ func writeEncrypted(w io.Writer, name string, value []byte, flags FrameFlags, wr
 		return frameEncodingErrorMsg(meta.Some(FrameIdValid(name)),
 			"attempted to write an encrypted frame with an invalid method symbol")
 	}
+	// The content is written as-is (see writeFrame).
+	flags.Compression = false
+	flags.Unsynchronisation = false
 	if dli, ok := flags.DataLengthIndicator.Get(); ok && dli > 0 {
-		if err := writeFrameHeader(w, name, uint32(len(value)+1), flags, writeOptions); err != nil { // #nosec G115 -- mirrors Rust `(value.len() + 1) as u32` cast; truncation is intentional parity
+		// Deviation from upstream: the frame body is the data length indicator
+		// (4) + method symbol (1) + value, so the length is len(value)+5. Rust
+		// counts only the symbol (+1) and the frame ends 4 bytes early.
+		if err := writeFrameHeader(w, name, uint32(len(value)+5), flags, writeOptions); err != nil { // #nosec G115 -- mirrors Rust's `as u32` length cast; truncation is intentional parity
 			return err
 		}
 		if !writeOptions.UseID3v23 {

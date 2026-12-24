@@ -628,7 +628,7 @@ func mpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp
 				// parse; `Size` counts it, so skip only the remainder (Rust
 				// seeks the full `size` here and overshoots by the extended
 				// header's length).
-				if _, err := reader.Seek(int64(header.Size-header.ExtendedSize), io.SeekCurrent); err != nil {
+				if _, err := reader.Seek(int64(header.ContentSize()), io.SeekCurrent); err != nil {
 					return nil, &meta.FileParseError{Source: err}
 				}
 			}

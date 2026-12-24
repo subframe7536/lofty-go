@@ -248,7 +248,7 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 					continue
 				}
 				file.ID3v2 = meta.Some(t)
-			} else if _, err := reader.Seek(int64(header.Size-header.ExtendedSize), io.SeekCurrent); err != nil {
+			} else if _, err := reader.Seek(int64(header.ContentSize()), io.SeekCurrent); err != nil {
 				// Rust leaves the content unskipped here and relies on frame
 				// validation to step over it; skipping it is equivalent
 				// without risking a false sync inside the tag.
