@@ -41,7 +41,7 @@ if tag != nil {
 ```
 
 Everything lives under `lofty.` — format packages exist for advanced use
-(e.g. `id3v2.Tag`, `mp4.Ilst`), but the root facade re-exports the whole
+(e.g. `id3v2.Id3v2Tag`, `mp4.Ilst`), but the root facade re-exports the whole
 public API and activates all format registrations on import.
 
 ## Configuration
@@ -116,9 +116,9 @@ symbols to a subpackage with `go run ./scripts/facadegen`.
 
 ## Dependencies
 
-Only one, deliberate (`go.mod`):
+One direct dependency, deliberate (`go.mod`):
 
-- `github.com/bogem/id3v2/v2` — test-only ID3v2 parse oracle (production read/write is the native `id3v2` package)
+- `github.com/bogem/id3v2/v2` — test-only ID3v2 parse oracle (production read/write is the native `id3v2` package). It pulls in `golang.org/x/text` as an indirect, test-only dependency.
 
 MP4 atom traversal, Ogg page read/write, and Latin-1/UTF-16 codecs are
 hand-rolled where Lofty semantics diverge from off-the-shelf libraries
@@ -126,13 +126,14 @@ hand-rolled where Lofty semantics diverge from off-the-shelf libraries
 
 ## Status
 
-Feature-complete port of readers/writers and the generic tag API, with
-~400 ported Rust test cases passing. Agent/developer notes — build
+Port of lofty-rs's readers/writers and generic tag API. Ported Rust tests
+reuse fixtures from the `lofty-rs/` git submodule (`git submodule update
+--init`). Known gaps, intentional deviations from Rust, and agent/developer notes — build
 commands, layout rules, port-parity gotchas — live in
 [AGENTS.md](AGENTS.md).
 
-Upstream: <https://github.com/Serial-ATA/lofty-rs> (vendored reference
-copy in `lofty-rs/`; test fixtures are reused from that tree, never
+Upstream: <https://github.com/Serial-ATA/lofty-rs> (reference copy in the
+`lofty-rs/` submodule; test fixtures are reused from that tree, never
 copied).
 
 ## License
