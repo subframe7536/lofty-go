@@ -23,7 +23,6 @@ type AacProperties struct {
 	OverallBitrate  uint32
 	AudioBitrate    uint32
 	SampleRate      uint32
-	BitDepth        uint8
 	Channels        uint8
 	ChannelMask     meta.Option[meta.ChannelMask]
 	Copyrighted     bool

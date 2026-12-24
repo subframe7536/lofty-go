@@ -368,22 +368,20 @@ func findNextFrame(reader io.ReadSeeker) (*mpegHeader, int64, error) {
 
 // MpegProperties are the audio properties of an MPEG file.
 type MpegProperties struct {
-	Version         MpegVersion
-	Layer           MpegLayer
-	Duration        time.Duration
-	OverallBitrate  uint32
-	AudioBitrate    uint32
-	SampleRate      uint32
-	Channels        uint8
-	ChannelMode     ChannelMode
-	Copyrighted     bool
-	Original        bool
-	CRC             bool
-	Emphasis        meta.Option[Emphasis]
-	ModeExtension   meta.Option[uint8]
-	VBR             bool
-	Encoder         meta.Option[string]
-	EncoderSettings meta.Option[string]
+	Version        MpegVersion
+	Layer          MpegLayer
+	Duration       time.Duration
+	OverallBitrate uint32
+	AudioBitrate   uint32
+	SampleRate     uint32
+	Channels       uint8
+	ChannelMode    ChannelMode
+	Copyrighted    bool
+	Original       bool
+	CRC            bool
+	Emphasis       meta.Option[Emphasis]
+	ModeExtension  meta.Option[uint8]
+	VBR            bool
 }
 
 // FileProperties converts to generic [meta.FileProperties].
