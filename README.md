@@ -7,7 +7,7 @@ Supports the same generic tag model as Lofty: a format-agnostic
 `Tag`/`TagItem`/`ItemKey` layer over format-specific tags, with unknown
 metadata preserved through *companion tags* on conversion.
 
-**Requires Go 1.27+**
+**Requires Go 1.25+**
 
 ```bash
 go get github.com/subframe7536/lofty-go

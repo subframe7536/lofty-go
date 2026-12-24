@@ -8,7 +8,7 @@ otherwise) and is the ground truth for semantics. Test fixtures are
 
 ## Build, test & tooling
 
-Module: `github.com/subframe7536/lofty-go` (Go 1.27+, pure Go / no cgo; facade codegen via `go run ./scripts/facadegen`).
+Module: `github.com/subframe7536/lofty-go` (Go 1.25+, pure Go / no cgo; facade codegen via `go run ./scripts/facadegen`).
 
 ### Build & test
 
