@@ -1731,7 +1731,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 	}
 
 	if udtaBox == nil {
-		// Create udta/meta/ilst at the end of moov
+		// Create udta/meta/ilst; it is inserted at the start of moov (below)
 		if len(ilstData) == 0 {
 			return nil
 		}
