@@ -598,12 +598,16 @@ func (t *ApeTag) SplitTag() (*ApeTag, *meta.Tag) {
 			isPic = true
 		}
 		if isPic {
+			// Items that are not binary or fail to parse stay in the
+			// remainder instead of being dropped.
 			if binary, ok := item.Value.IntoBinary(); ok {
 				if pic, err := meta.PictureFromApeBytes(item.Key, binary); err == nil {
 					pic.SetPicType(picType)
 					tag.PushPicture(pic)
+					continue
 				}
 			}
+			kept = append(kept, item)
 			continue
 		}
 		ik, mapped := meta.ItemKeyFromKey(meta.TagTypeApe, item.Key)
