@@ -196,6 +196,14 @@ most debugging:
   saturates where Rust truncates `u128 as u64`.
 - **FLAC:** `InsertPicture` returns only `error`; `InsertPictureReplacing`
   also returns the replaced picture.
+- **ID3v1 detection:** streams of 128..130 bytes are treated as ID3v1
+  (`internal/tagpos/tagpos.go`).
+- **APE:** `WriteOptions.RespectReadOnly` has no effect on APE writes.
+- **MPEG/AAC:** a leading ID3v2 tag is still skipped when `ReadTags` is
+  false.
+- **MP4:** `drms` and unknown sample entries are skipped to the end of the
+  entry.
+- **MPC:** `stream_version` is set correctly (upstream bug).
 - **Lyrics3:** generic `Tag.DumpTo` writes Lyrics3/Lyrics3v2 data (Rust writes
   nothing).
 
