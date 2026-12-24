@@ -45,12 +45,16 @@ func (f Id3v2TagFlags) AsId3v24Byte() uint8 {
 //
 // This does not include the extended header flags.
 func (f Id3v2TagFlags) AsId3v23Byte() uint8 {
+	// Deviation from upstream: Rust writes experimental as 0x40 (the extended
+	// header bit) and a footer bit (0x10) that ID3v2.3 does not define. The
+	// ID3v2.3 header flags are: unsynchronisation 0x80, extended header 0x40,
+	// experimental 0x20. The extended header bit is added by the writer.
 	var b uint8
-	if f.Experimental {
-		b |= 0x40
+	if f.Unsynchronisation {
+		b |= 0x80
 	}
-	if f.Footer {
-		b |= 0x10
+	if f.Experimental {
+		b |= 0x20
 	}
 	return b
 }
@@ -200,13 +204,32 @@ type Id3v2Header struct {
 	ExtendedSize uint32
 }
 
+// ContentSize returns the number of tag bytes that follow the header and the
+// extended header (frames and padding), once [ParseId3v2Header] has consumed
+// the extended header.
+//
+// [Id3v2Header.Size] includes the whole extended header. For ID3v2.3,
+// [Id3v2Header.ExtendedSize] excludes its own 4-byte size field, which is
+// added back here.
+func (h Id3v2Header) ContentSize() uint32 {
+	ext := h.ExtendedSize
+	if h.Version == id3v2Version3 && ext > 0 {
+		ext += 4
+	}
+	if ext > h.Size {
+		return 0
+	}
+	return h.Size - ext
+}
+
 // FullTagSize returns the size of the entire tag, including header and footer.
 //
-// Like Rust's `Id3v2Header::full_tag_size`, the extended header size is added
-// even though it is already counted in [Id3v2Header.Size] — the resulting
-// double-count is mirrored intentionally for parity.
+// Deviation from upstream: Rust's `Id3v2Header::full_tag_size` also adds the
+// extended header size, but [Id3v2Header.Size] already includes it, so the
+// extended header is counted twice and the audio stream length comes out too
+// short. [LocateId3v2] already counts it once; this agrees with it.
 func (h Id3v2Header) FullTagSize() uint32 {
-	size := h.Size + 10 + h.ExtendedSize
+	size := h.Size + 10
 	if h.Flags.Footer {
 		size += 10
 	}

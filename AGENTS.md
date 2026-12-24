@@ -1,9 +1,10 @@
 # AGENTS.md — lofty-go
 
 Go port of [lofty-rs](https://github.com/Serial-ATA/lofty-rs) (audio metadata
-library). The vendored Rust source lives in `lofty-rs/` and is the ground
-truth for semantics. Test fixtures are **reused** from the Rust tree —
-never copy them.
+library). The Rust source lives in `lofty-rs/` (a git submodule pinned to the
+upstream commit; run `git submodule update --init` first, it is empty
+otherwise) and is the ground truth for semantics. Test fixtures are
+**reused** from the Rust tree — never copy them.
 
 ## Build, test & tooling
 
@@ -150,9 +151,9 @@ most debugging:
   #800).
 - **APEv2 flags**: header `0xE0` (IS_HEADER|CONTAINS_FOOTER|CONTAINS_HEADER),
   footer `0xC0`.
-- **Sizes**: `Id3v2Header.Size` is content size (excludes the 10-byte
-  header); AAC `stream_len` in properties subtracts ID3v2 content size only
-  (Rust quirk); APE `file_length` is the reader position after the trailing
+- **Sizes**: `Id3v2Header.Size` excludes the 10-byte header and footer but
+  includes the extended header; AAC `stream_len` subtracts `Size` only, not the
+  10-byte header (Rust quirk); APE `file_length` is the reader position after the trailing
   tag attempt, not EOF; MP4 `dfLa` payload contains a 4-byte FLAC block
   header before STREAMINFO.
 - **APE remaining size**: Go subtracts `8 + len(key) + valueSize` per item
@@ -177,11 +178,42 @@ most debugging:
   guesses the type when none is set (Rust's `read_bound` errors). Accounts for the differential
   diffs on `empty_vorbis.oga`, `no-tags.3g2`, `id3v2/test.atxt`,
   `id3v2/test.geob`, `id3v2/trailing_nulls.id3v24`.
-- **ID3v2:** `verifyFrame` accepts OWNE/ETCO and the Go-only SYLT/GEOB/ATXT
-  frames;
+- **ID3v2 (parsing/conversion):** `verifyFrame` accepts OWNE/ETCO and the
+  Go-only SYLT/GEOB/ATXT frames (upstream `verify_frame` has neither);
   COMM/USLT descriptions apply to every NUL-split item; nested CHAP/CTOC depth
-  is capped at 8 and decompressed frames are bounded by `AllocationLimit`.
-  `Locator` items are written to URL frames.
+  is capped at 8 (`maxFrameNesting`) and decompressed frames are bounded by
+  `AllocationLimit`. `Locator` items are written to URL frames.
+- **ID3v2 (write defects fixed on purpose; each has a code comment and a
+  round-trip test in `id3v2/write_fixes_test.go`).** Upstream writes bytes
+  that other readers, and our own, mis-parse; Go deliberately does not match
+  them byte for byte:
+  - The extended header flag (0x40) is set in the header flags whenever a CRC
+    or restrictions extended header is written (v2.3 and v2.4). Upstream never
+    sets it, so readers treat the extended header as frame data.
+  - v2.3 header flags use the real bits (unsynchronisation 0x80, extended
+    header 0x40, experimental 0x20); upstream writes experimental as 0x40 and a
+    footer bit (0x10) that v2.3 lacks. v2.3 tags are never written with a
+    footer.
+  - The tag-level unsynchronisation bit is not written (v2.3 and v2.4) because
+    the writer never unsynchronises content; likewise frames are written with
+    the compression, unsynchronisation and data-length-indicator flags cleared,
+    since their content is written plain (upstream keeps the parsed flags, so a
+    frame read as compressed is re-written claiming to be compressed).
+  - v2.3 tag size counts the whole 14-byte extended header (upstream counts 10).
+  - `writeEncrypted` frame length is `len(value)+5` (data length indicator +
+    method symbol + value); upstream uses `+1`.
+  - The v2.4 CRC starts after the restrictions data (byte 24); upstream starts
+    one byte later (25) when restrictions are present.
+  - `Id3v2Header.FullTagSize()` is `Size + 10 (+10 footer)`. Upstream also adds
+    `extended_size`, which `Size` already includes, so APE/MPC stream lengths
+    for tags with an extended header differ from Rust. New
+    `Id3v2Header.ContentSize()` (bytes after the extended header) replaces
+    `Size - ExtendedSize` in `ParseId3v2Tag`, AAC and MPEG; for v2.3 it also
+    skips the extended header's 4-byte size field, which upstream leaves
+    unaccounted. `LocateId3v2` already counts only what is left of the tag
+    (upstream reads/skips `size` bytes after the extended header was consumed).
+  - Not fixed (same as upstream): `GroupingIdentity` is flagged but not written
+    for encrypted frames; the v2.4 CRC does not cover padding.
 - **MP4:** UTF-16 atoms are written as real UTF-16BE; `dfLa` reads a fixed
   18-byte STREAMINFO; after a non-strict bad `data` child later children are
   not pre-read.
@@ -190,14 +222,25 @@ most debugging:
   items, then pairs, then pictures. After a leading APE tag Go keeps scanning
   for the MAC header (Rust effectively errors). On write, a leading APE tag is
   detected and removed (Rust reads the preamble twice, so it never finds it).
-- **IFF:** after an invalid RIFF INFO FourCC Go seeks to the list end (Rust
-  leaves the reader mid-list).
 - **Ogg:** `SaveFile` with no `VorbisComments` is a no-op. `MulDivRound`
   saturates where Rust truncates `u128 as u64`.
-- **FLAC:** `InsertPicture` returns only `error`; `InsertPictureReplacing`
-  also returns the replaced picture.
-- **Lyrics3:** generic `Tag.DumpTo` writes Lyrics3/Lyrics3v2 data (Rust writes
-  nothing).
+- **FLAC:** Rust's `insert_picture` returns the replaced picture; Go splits it
+  into `InsertPicture` (returns only `error`) and `InsertPictureReplacing`
+  (also returns the replaced picture).
+- **ID3v1 detection:** streams of 128..130 bytes are treated as ID3v1
+  (`internal/tagpos/tagpos.go`).
+- **APE:** `WriteOptions.RespectReadOnly` has no effect on APE writes (Rust
+  keeps the existing tag's read-only items when it is set, the default).
+- **AAC:** a leading ID3v2 tag is skipped when `ReadTags` is false (Rust relies
+  on the ADTS sync search to step over it). MPEG skips it in both, but Go
+  skips only the content after the extended header, see `ContentSize` above.
+- **MP4:** `drms` and unknown sample entries are skipped to the end of the
+  entry.
+- **MPC:** `stream_version` is set correctly; upstream never assigns it, so
+  `MpcFile::stream_version()` always reports SV8.
+- **DSF:** `DsfFormatId` mirrors upstream's `FormatId` (`DsdRaw = 0`, anything
+  else is `Other(u32)`, here `DsfFormatId.Other()`); there are no other named
+  constants.
 
 ## Fixture paths
 
@@ -224,5 +267,5 @@ metadata crosses 4 GiB; attempting to write boxes >4 GiB returns
   IsNone`, `ok bool` returns, `XxxFromStr` parsers, `TagType*` constants.
 - Error types mirror `LoftyError`/`FileParseError`/`TagError` in
   `internal/util/errors.go` and `internal/meta/errors.go`.
-- No doc files beyond README/AGENTS/TODO unless asked.
+- No doc files beyond README/AGENTS unless asked.
 - Don't commit `*.test` binaries, profile/coverage outputs, or `dbg_*` files.

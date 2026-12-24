@@ -754,10 +754,7 @@ const (
 
 // from dsf
 const (
-	DsfFormatIdDsdRaw     = dsf.DsfFormatIdDsdRaw
-	DsfFormatIdDsdPhilips = dsf.DsfFormatIdDsdPhilips
-	DsfFormatIdDsdDst     = dsf.DsfFormatIdDsdDst
-	DsfFormatIdUnknown    = dsf.DsfFormatIdUnknown
+	DsfFormatIdDsdRaw = dsf.DsfFormatIdDsdRaw
 )
 
 // from mpc

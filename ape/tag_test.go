@@ -540,3 +540,24 @@ func TestApeItemTextValuesAndInsertItem(t *testing.T) {
 		t.Fatalf("expected replacement without NUL merge, got %q", text)
 	}
 }
+
+// Cover Art items that are not binary, or whose payload does not parse as a
+// picture, must stay in the remainder instead of being dropped.
+func TestApeSplitTagKeepsUnparseableCoverArt(t *testing.T) {
+	ape := NewApeTag()
+	ape.Push(mustApeItem(t, "Cover Art (Front)", meta.ItemValueText("not binary")))
+	ape.Push(mustApeItem(t, "Cover Art (Back)", meta.ItemValueBinary([]byte("no-nul-separator"))))
+
+	remainder, tag := ape.SplitTag()
+	if got := len(tag.Pictures()); got != 0 {
+		t.Fatalf("pictures = %d, want 0", got)
+	}
+	if remainder.Len() != 2 {
+		t.Fatalf("remainder len = %d, want 2", remainder.Len())
+	}
+	for _, key := range []string{"Cover Art (Front)", "Cover Art (Back)"} {
+		if _, ok := remainder.Item(key); !ok {
+			t.Errorf("%q dropped from remainder", key)
+		}
+	}
+}

@@ -58,7 +58,9 @@ const (
 // ParseId3v2Tag reads the tag content (after the header was consumed) into a
 // native [Id3v2Tag]. Mirrors Rust `parse_id3v2`.
 func ParseId3v2Tag(reader io.Reader, header Id3v2Header, parseOptions meta.ParseOptions) (*Id3v2Tag, error) {
-	contentSize := int64(header.Size - header.ExtendedSize)
+	// Deviation from upstream: Rust subtracts `extended_size` (which for
+	// ID3v2.3 omits the 4-byte size field), reading 4 bytes past the tag.
+	contentSize := int64(header.ContentSize())
 	var r io.Reader
 	switch reader.(type) {
 	case *bytes.Reader, *strings.Reader:
