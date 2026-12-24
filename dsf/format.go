@@ -15,15 +15,20 @@ import (
 
 // --- DSF ---
 
-// DsfFormatId is the DSD encoding format identifier.
+// DsfFormatId is the audio encoding format of a DSF file (Rust `FormatId`).
+//
+// Rust models this as `DsdRaw = 0 | Other(u32)`. Here the value is the raw
+// format ID: [DsfFormatIdDsdRaw] (0) is uncompressed DSD audio, any other
+// value is Rust's `Other(value)`; see [DsfFormatId.Other].
 type DsfFormatId uint32
 
-const (
-	DsfFormatIdDsdRaw     DsfFormatId = 0
-	DsfFormatIdDsdPhilips DsfFormatId = 1
-	DsfFormatIdDsdDst     DsfFormatId = 2
-	DsfFormatIdUnknown    DsfFormatId = 0xFFFFFFFF
-)
+// DsfFormatIdDsdRaw is uncompressed DSD audio. It is the zero value, like
+// Rust's `#[default]`.
+const DsfFormatIdDsdRaw DsfFormatId = 0
+
+// Other returns the raw ID and true if the format is not [DsfFormatIdDsdRaw]
+// (Rust `FormatId::Other`).
+func (f DsfFormatId) Other() (uint32, bool) { return uint32(f), f != DsfFormatIdDsdRaw }
 
 // DsfProperties are the audio properties of a DSF file.
 type DsfProperties struct {

@@ -97,3 +97,29 @@ func TestDsfID3ExtendedHeader(t *testing.T) {
 		t.Fatalf("title = %q, want %q", got, "Audit title")
 	}
 }
+
+// Rust `FormatId`: 0 is `DsdRaw`, every other value is `Other(value)`.
+func TestDsfFormatIdRawAndOther(t *testing.T) {
+	read := func(id uint32) DsfProperties {
+		b := dsfBytes(1_000_000, 2822400, 28224000)
+		binary.LittleEndian.PutUint32(b[44:], id) // DSD chunk (28) + "fmt " header (12) + version (4)
+		f, err := DsfFileReadFrom(bytes.NewReader(b), meta.NewParseOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Properties
+	}
+	raw := read(0)
+	if raw.FormatId != DsfFormatIdDsdRaw {
+		t.Fatalf("format id = %d, want DsdRaw", raw.FormatId)
+	}
+	if _, ok := raw.FormatId.Other(); ok {
+		t.Fatal("DsdRaw reported as Other")
+	}
+	for _, id := range []uint32{1, 2, 0xFFFFFFFF} {
+		got := read(id).FormatId
+		if v, ok := got.Other(); !ok || v != id {
+			t.Fatalf("id %d: Other() = %d, %v", id, v, ok)
+		}
+	}
+}
