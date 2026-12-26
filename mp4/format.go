@@ -1336,8 +1336,8 @@ func mp4WalkOffsetAtoms(file meta.FileLike, start, end int64, fragmentMode bool,
 }
 
 // Both sample tables use a FullBox header and a 32-bit entry count.
-func mp4ShiftChunks(file meta.FileLike, h *mp4BoxHeader, width, shiftPos, delta int64) error {
-	if h.size < 8 {
+func mp4ShiftChunks(file meta.FileLike, h *mp4BoxHeader, width uint32, shiftPos, delta int64) error {
+	if h.size < 8 || (width != 4 && width != 8) {
 		return &meta.SizeMismatchError{}
 	}
 	count, err := mp4ReadU32At(file, h.pos+4)
@@ -1348,7 +1348,7 @@ func mp4ShiftChunks(file meta.FileLike, h *mp4BoxHeader, width, shiftPos, delta 
 		return &meta.SizeMismatchError{}
 	}
 	for i := range int64(count) {
-		if err := mp4ShiftOffset(file, h.pos+8+i*width, width, shiftPos, delta); err != nil {
+		if err := mp4ShiftOffset(file, h.pos+8+i*int64(width), int64(width), shiftPos, delta); err != nil {
 			return err
 		}
 	}
@@ -1398,6 +1398,9 @@ func mp4ShiftOffset(file meta.FileLike, pos, width, shiftPos, delta int64) error
 	}
 	if _, err := io.ReadFull(file, field); err != nil {
 		return err
+	}
+	if shiftPos < 0 {
+		return &meta.SizeMismatchError{}
 	}
 	off := binary.BigEndian.Uint64(buf[:])
 	if off < uint64(shiftPos) {

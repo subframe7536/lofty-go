@@ -611,7 +611,7 @@ func wavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Wav
 	if err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	}
-	fileLength := uint64(streamEnd - start) // #nosec G115 -- streamEnd and start are non-negative int64 stream positions with streamEnd >= start
+	fileLength := streamEnd - start
 	if _, err := reader.Seek(start, io.SeekStart); err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	}
@@ -631,7 +631,7 @@ func wavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Wav
 
 	// The enclosing chunk size includes the four-byte form type.
 	declared := int64(binary.LittleEndian.Uint32(hdr[4:]))
-	remaining := int64(fileLength) - 12
+	remaining := fileLength - 12
 	if declared >= 4 {
 		remaining = min(remaining, declared-4)
 	}
@@ -678,7 +678,7 @@ func wavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Wav
 			if bytes.Equal(sub[:], infoPreamble) && parseOptions.ReadTags {
 				// `end` check from Rust: the INFO list must not extend past
 				// the file.
-				if pos-start+int64(size) > int64(fileLength) { // #nosec G115 -- int64(size) widens a u32 losslessly; fileLength derives from a difference of non-negative int64 stream positions
+				if int64(size) > streamEnd-pos {
 					return nil, &meta.FileParseError{Source: &meta.SizeMismatchError{}}
 				}
 				t, err := parseRiffInfoList(reader, int64(size)-4, parseOptions)
@@ -1675,7 +1675,7 @@ func aiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Ai
 	if err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	}
-	fileLength := uint64(streamEnd - start) // #nosec G115 -- streamEnd and start are non-negative int64 stream positions with streamEnd >= start
+	fileLength := streamEnd - start
 	if _, err := reader.Seek(start, io.SeekStart); err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	}
@@ -1700,7 +1700,7 @@ func aiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Ai
 
 	// The enclosing chunk size includes the four-byte form type.
 	declared := int64(binary.BigEndian.Uint32(hdr[4:]))
-	remaining := int64(fileLength) - 12
+	remaining := fileLength - 12
 	if declared >= 4 {
 		remaining = min(remaining, declared-4)
 	}

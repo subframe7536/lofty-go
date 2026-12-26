@@ -345,7 +345,7 @@ func validateDsfLayout(file meta.FileLike, d dsdChunk, end uint64) error {
 	if d.metadataPtr == 0 {
 		return nil
 	}
-	if d.metadataPtr < 80+data.size || d.metadataPtr >= end {
+	if d.metadataPtr < 80+data.size || d.metadataPtr >= end || d.metadataPtr > math.MaxInt64 {
 		return &meta.SizeMismatchError{}
 	}
 	if _, err := file.Seek(int64(d.metadataPtr), io.SeekStart); err != nil {

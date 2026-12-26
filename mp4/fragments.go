@@ -158,7 +158,7 @@ func (s fragmentSource) runDuration(h *mp4BoxHeader, def uint32) (uint64, bool) 
 	var total uint64
 	for count > 0 {
 		n := min(count, uint64(len(buf)/stride))
-		batch := buf[:int(n)*stride]
+		batch := buf[:n*uint64(stride)]
 		if _, err := io.ReadFull(s.reader, batch); err != nil {
 			return 0, false
 		}
