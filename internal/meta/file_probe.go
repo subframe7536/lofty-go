@@ -129,21 +129,28 @@ func (p *Probe) guessInner(maxJunkBytes int) (Option[FileType], error) {
 		return Some(guess.fileType), nil
 	}
 	if guess.id3Size > 0 || !guess.maybeJunk {
-		// The file starts with an ID3v2 tag.
-		positionAfterId3, err := p.inner.Seek(int64(10+guess.id3Size), io.SeekCurrent)
-		if err != nil {
-			return None[FileType](), err
-		}
+		// Skip each consecutive tag, including the optional v2.4 footer.
+		// A large second tag can exceed the junk scan window or contain false syncs.
 		var ident [32]byte
-		n, err := io.ReadFull(p.inner, ident[:])
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return None[FileType](), err
+		identN := bufSlice
+		for len(identN) >= 10 && bytes.HasPrefix(identN, []byte("ID3")) {
+			skip := int64(10 + unsynchsafe32(identN[6:10]))
+			if identN[3] == 4 && identN[5]&0x10 != 0 {
+				skip += 10
+			}
+			after, err := p.inner.Seek(skip, io.SeekCurrent)
+			if err != nil {
+				return None[FileType](), err
+			}
+			n, err := io.ReadFull(p.inner, ident[:])
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return None[FileType](), err
+			}
+			identN = ident[:n]
+			if _, err := p.inner.Seek(after, io.SeekStart); err != nil {
+				return None[FileType](), err
+			}
 		}
-		identN := ident[:n]
-		if _, err := p.inner.Seek(positionAfterId3, io.SeekStart); err != nil {
-			return None[FileType](), err
-		}
-
 		var result Option[FileType]
 		switch {
 		case bytes.HasPrefix(identN, []byte("MAC")):

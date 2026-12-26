@@ -152,9 +152,8 @@ most debugging:
 - **APEv2 flags**: header `0xE0` (IS_HEADER|CONTAINS_FOOTER|CONTAINS_HEADER),
   footer `0xC0`.
 - **Sizes**: `Id3v2Header.Size` excludes the 10-byte header and footer but
-  includes the extended header; AAC `stream_len` subtracts `Size` only, not the
-  10-byte header (Rust quirk); APE `file_length` is the reader position after the trailing
-  tag attempt, not EOF; MP4 `dfLa` payload contains a 4-byte FLAC block
+  includes the extended header. APE `file_length` uses the reader position after
+  the trailing tag attempt. MP4 `dfLa` payload contains a 4-byte FLAC block
   header before STREAMINFO.
 - **APE remaining size**: Go subtracts `8 + len(key) + valueSize` per item
   loop iteration (actual item size); Rust `ape/tag/read.rs` only subtracts 4
@@ -230,9 +229,10 @@ most debugging:
 - **ID3v1 detection:** streams of 128..130 bytes are treated as ID3v1
   (`internal/tagpos/tagpos.go`).
 - **APE:** `RespectReadOnly` retains protected items and honors the tag-level flag.
-- **AAC:** a leading ID3v2 tag is skipped when `ReadTags` is false (Rust relies
-  on the ADTS sync search to step over it). MPEG skips it in both, but Go
-  skips only the content after the extended header, see `ContentSize` above.
+- **AAC:** duration counts 1024 samples per complete ADTS raw data block.
+  Audio bitrate excludes tags and overall bitrate includes them. AAC and MPEG
+  skip leading ID3v2 tags and their footers when `ReadTags` is false. Both
+  merge consecutive tags when reading and replace the full prefix on save.
 - **MP4:** `drms` and unknown sample entries are skipped to the end of the
   entry.
 - **MPC:** `stream_version` is set correctly; upstream never assigns it, so

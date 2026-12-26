@@ -882,12 +882,30 @@ func replaceID3Prefix(file meta.FileLike, encoded []byte, opts meta.ParseOptions
 		}
 	}
 	opts.MaxJunkBytes = 0
-	_, end, found, err := FindId3v2(file, false, opts)
-	if err != nil {
-		return &meta.FileEncodingError{Source: err}
-	}
-	if !found {
-		end = 0
+	// The readers merge consecutive ID3 tags. Replace the same range so a
+	// later stale tag cannot override a newly written value on the next read.
+	var end int64
+	for {
+		header, next, found, err := FindId3v2(file, false, opts)
+		if err != nil {
+			return &meta.FileEncodingError{Source: err}
+		}
+		if !found {
+			break
+		}
+		if header.Flags.Footer {
+			if _, err := file.Seek(next-10, io.SeekStart); err != nil {
+				return &meta.FileEncodingError{Source: err}
+			}
+			var footer [10]byte
+			if _, err := io.ReadFull(file, footer[:]); err != nil {
+				return &meta.FileEncodingError{Source: err}
+			}
+			if string(footer[:3]) != "3DI" || footer[3] != header.Version || util.Unsynchsafe32(footer[6:]) != header.Size {
+				return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
+			}
+		}
+		end = next
 	}
 	return meta.Splice(file, 0, uint64(end), encoded) // #nosec G115 -- end is zero or a forward file position
 }

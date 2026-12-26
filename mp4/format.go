@@ -729,22 +729,34 @@ func mp4AudioBitrateBps(mdat, timescale, duration uint64) uint32 {
 
 var mp4SampleRates = [15]uint32{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 0, 0}
 
-// mp4Descriptor reads an MPEG-4 descriptor tag byte + 1-4 length bytes.
-func mp4Descriptor(r *bytes.Reader) (byte, error) {
-	tag, err := r.ReadByte()
-	if err != nil {
-		return 0, err
+// Each descriptor has a one-byte tag and up to four base-128 length bytes.
+// Bound child reads to the declared payload, even when siblings follow it.
+func mp4Descriptor(parent *io.SectionReader, expected byte) (*io.SectionReader, error) {
+	var b [1]byte
+	if _, err := io.ReadFull(parent, b[:]); err != nil {
+		return nil, err
 	}
-	for i := 0; i < 4; i++ {
-		b, err := r.ReadByte()
-		if err != nil {
-			return 0, err
+	if b[0] != expected {
+		return nil, nil
+	}
+	var size int64
+	for range 4 {
+		if _, err := io.ReadFull(parent, b[:]); err != nil {
+			return nil, err
 		}
-		if b&0x80 == 0 {
-			break
+		size = size<<7 | int64(b[0]&127)
+		if b[0]&128 == 0 {
+			pos, err := parent.Seek(0, io.SeekCurrent)
+			if err != nil {
+				return nil, err
+			}
+			if size > parent.Size()-pos {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return io.NewSectionReader(parent, pos, size), nil
 		}
 	}
-	return tag, nil
+	return nil, &Mp4ParseError{Message: "invalid descriptor length"}
 }
 
 // mp4ParseStsd parses the stsd payload for channels/rate/bit-depth and
@@ -872,35 +884,51 @@ func mp4aProperties(r *bytes.Reader, mode meta.ParsingMode, p *Mp4Properties) er
 		// Rust swallows a missing/unexpected esds (`let Ok(Some(esds))`).
 		return nil
 	}
+	box := io.NewSectionReader(r, esds.pos, int64(esds.size)) // #nosec G115 -- bounded by the remaining bytes in r
 	var vb [4]byte
-	if _, err := io.ReadFull(r, vb[:]); err != nil {
+	if _, err := io.ReadFull(box, vb[:]); err != nil {
 		return err
 	}
 	if binary.BigEndian.Uint32(vb[:]) != 0 {
 		return nil
 	}
-	tag, err := mp4Descriptor(r)
-	if err != nil {
+	es, err := mp4Descriptor(box, 3)
+	if err != nil || es == nil {
 		return err
 	}
-	if tag != 0x03 {
-		return nil
-	}
-	// Elementary stream ID (2) + flags (1)
-	if _, err := r.Seek(3, io.SeekCurrent); err != nil {
+	var fields [3]byte
+	if _, err := io.ReadFull(es, fields[:]); err != nil {
 		return err
 	}
-	tag, err = mp4Descriptor(r)
-	if err != nil {
+	// Optional ES dependencies, URL and OCR identifiers precede the decoder.
+	flags := fields[2]
+	if flags&0x80 != 0 {
+		if _, err := io.ReadFull(es, fields[:2]); err != nil {
+			return err
+		}
+	}
+	if flags&0x40 != 0 {
+		if _, err := io.ReadFull(es, fields[:1]); err != nil {
+			return err
+		}
+		if _, err := es.Seek(int64(fields[0]), io.SeekCurrent); err != nil {
+			return err
+		}
+	}
+	if flags&0x20 != 0 {
+		if _, err := io.ReadFull(es, fields[:2]); err != nil {
+			return err
+		}
+	}
+	decoder, err := mp4Descriptor(es, 4)
+	if err != nil || decoder == nil {
 		return err
 	}
-	if tag != 0x04 {
-		return nil
-	}
-	codec, err := r.ReadByte()
-	if err != nil {
+	var config [13]byte
+	if _, err := io.ReadFull(decoder, config[:]); err != nil {
 		return err
 	}
+	codec := config[0]
 	switch codec {
 	case 0x40, 0x41, 0x66, 0x67, 0x68:
 		p.Codec = Mp4CodecAAC
@@ -909,97 +937,102 @@ func mp4aProperties(r *bytes.Reader, mode meta.ParsingMode, p *Mp4Properties) er
 	default:
 		p.Codec = Mp4CodecNone
 	}
-	// Stream type (1) + buffer size (3) + max bitrate (4)
-	if _, err := r.Seek(8, io.SeekCurrent); err != nil {
-		return err
-	}
-	var avg uint32
-	if err := binary.Read(r, binary.BigEndian, &avg); err != nil {
-		return err
-	}
-	tag, err = mp4Descriptor(r)
-	if err != nil {
-		return err
-	}
-	if tag == 0x05 {
-		var ab [2]byte
-		if _, err := io.ReadFull(r, ab[:]); err != nil {
+	avg := binary.BigEndian.Uint32(config[9:])
+	if decoder.Size() > 13 {
+		asc, err := mp4Descriptor(decoder, 5)
+		if err != nil {
 			return err
 		}
-		objectType := ab[0] >> 3
-		frequencyIndex := ((ab[0] & 0x07) << 1) | (ab[1] >> 7)
-		var channelConf byte
-		extended := false
-		if objectType == 31 {
-			extended = true
-			objectType = 32 + ((ab[0] & 7) | (ab[1] >> 5))
-			frequencyIndex = (ab[1] >> 1) & 0x0F
-		}
-		if !validAudioObjectType(objectType) {
-			return &Mp4ParseError{Message: "invalid audio object type"}
-		}
-		p.ExtendedAudioObjectType = meta.Some(AudioObjectType(objectType))
-		switch {
-		case frequencyIndex == 0x0F:
-			var rate24 [3]byte
-			if _, err := io.ReadFull(r, rate24[:]); err != nil {
+		if asc != nil {
+			if err := readAudioSpecificConfig(asc, p); err != nil {
 				return err
-			}
-			explicit := uint32(rate24[0])<<16 | uint32(rate24[1])<<8 | uint32(rate24[2])
-			var sampleRate uint32
-			if extended {
-				sampleRate = explicit >> 1
-				channelConf = uint8((explicit >> 4) & 0x0F)
-			} else {
-				sampleRate = explicit << 1
-				var c [1]byte
-				if _, err := io.ReadFull(r, c[:]); err != nil {
-					return err
-				}
-				channelConf = (uint8(explicit&0x80) | (c[0] >> 1)) & 0x0F
-			}
-			if sampleRate > 0 {
-				p.SampleRate = meta.Some(sampleRate)
-			}
-		case int(frequencyIndex) < len(mp4SampleRates):
-			p.SampleRate = meta.Some(mp4SampleRates[frequencyIndex])
-			if extended {
-				var c [1]byte
-				if _, err := io.ReadFull(r, c[:]); err != nil {
-					return err
-				}
-				channelConf = (ab[1] & 1) | (c[0] & 0xE0)
-			} else {
-				channelConf = (ab[1] >> 3) & 0x0F
-			}
-		}
-		if channelConf > 0 {
-			p.Channels = meta.Some(util.AACChannelCount(channelConf))
-		}
-		if objectType == 36 {
-			var ident [5]byte
-			if _, err := io.ReadFull(r, ident[:]); err != nil {
-				return err
-			}
-			if bytes.Equal(ident[:], []byte{0, 'A', 'L', 'S', 0}) {
-				var rate uint32
-				if err := binary.Read(r, binary.BigEndian, &rate); err != nil {
-					return err
-				}
-				p.SampleRate = meta.Some(rate)
-				if _, err := r.Seek(4, io.SeekCurrent); err != nil {
-					return err
-				}
-				var ch uint16
-				if err := binary.Read(r, binary.BigEndian, &ch); err != nil {
-					return err
-				}
-				p.Channels = meta.Some(uint8(ch) + 1)
 			}
 		}
 	}
 	if avg > 0 || p.Duration == 0 {
 		p.AudioBitrate = meta.Some(avg / 1000)
+	}
+	return nil
+}
+
+func readAudioSpecificConfig(r *io.SectionReader, p *Mp4Properties) error {
+	var ab [2]byte
+	if _, err := io.ReadFull(r, ab[:]); err != nil {
+		return err
+	}
+	objectType := ab[0] >> 3
+	frequencyIndex := ((ab[0] & 0x07) << 1) | (ab[1] >> 7)
+	var channelConf byte
+	extended := false
+	if objectType == 31 {
+		extended = true
+		objectType = 32 + ((ab[0]&7)<<3 | (ab[1] >> 5))
+		frequencyIndex = (ab[1] >> 1) & 0x0F
+	}
+	if !validAudioObjectType(objectType) {
+		return &Mp4ParseError{Message: "invalid audio object type"}
+	}
+	p.ExtendedAudioObjectType = meta.Some(AudioObjectType(objectType))
+	switch {
+	case frequencyIndex == 0x0F:
+		var rate24 [3]byte
+		if _, err := io.ReadFull(r, rate24[:]); err != nil {
+			return err
+		}
+		explicit := uint32(rate24[0])<<16 | uint32(rate24[1])<<8 | uint32(rate24[2])
+		var sampleRate uint32
+		if extended {
+			// An escaped object type consumes six extra bits. One rate bit
+			// remains in ab, and the low bit of explicit starts channelConfiguration.
+			sampleRate = uint32(ab[1]&1)<<23 | explicit>>1
+			var c [1]byte
+			if _, err := io.ReadFull(r, c[:]); err != nil {
+				return err
+			}
+			channelConf = byte(explicit&1)<<3 | c[0]>>5
+		} else {
+			// Seven rate bits are already present in the second byte.
+			sampleRate = uint32(ab[1]&0x7f)<<17 | explicit>>7
+			channelConf = byte((explicit >> 3) & 15)
+		}
+		if sampleRate > 0 {
+			p.SampleRate = meta.Some(sampleRate)
+		}
+	case int(frequencyIndex) < len(mp4SampleRates):
+		p.SampleRate = meta.Some(mp4SampleRates[frequencyIndex])
+		if extended {
+			var c [1]byte
+			if _, err := io.ReadFull(r, c[:]); err != nil {
+				return err
+			}
+			channelConf = (ab[1]&1)<<3 | c[0]>>5
+		} else {
+			channelConf = (ab[1] >> 3) & 0x0F
+		}
+	}
+	if channelConf > 0 {
+		p.Channels = meta.Some(util.AACChannelCount(channelConf))
+	}
+	if objectType == 36 {
+		var ident [4]byte
+		if _, err := io.ReadFull(r, ident[:]); err != nil {
+			return err
+		}
+		if string(ident[:]) == "ALS\x00" {
+			var rate uint32
+			if err := binary.Read(r, binary.BigEndian, &rate); err != nil {
+				return err
+			}
+			p.SampleRate = meta.Some(rate)
+			if _, err := r.Seek(4, io.SeekCurrent); err != nil {
+				return err
+			}
+			var ch uint16
+			if err := binary.Read(r, binary.BigEndian, &ch); err != nil {
+				return err
+			}
+			p.Channels = meta.Some(uint8(ch) + 1)
+		}
 	}
 	return nil
 }

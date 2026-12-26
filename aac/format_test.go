@@ -62,3 +62,60 @@ func TestUndersizedADTSFrame(t *testing.T) {
 		t.Fatalf("strict error = %v (unwrapped: %v), want substring %q", err, unwrapped, "shorter than its header")
 	}
 }
+
+func TestADTSSampleAccounting(t *testing.T) {
+	frame := func(length, blocks int) []byte {
+		data := make([]byte, length)
+		copy(data, []byte{0xff, 0xf1, 0x4c, 0x80, byte(length >> 3), byte(length<<5) | 0x1f, 0xfc | byte(blocks-1)})
+		return data
+	}
+	for _, tc := range []struct {
+		name   string
+		frames []byte
+		ms     int64
+		kbps   uint32
+	}{
+		{"single", frame(128, 1), 21, 48},
+		{"vbr", append(frame(128, 1), frame(384, 1)...), 43, 96},
+		{"multiple blocks", append(frame(256, 2), frame(128, 1)...), 64, 48},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := append([]byte("ID3\x04\x00\x00\x00\x00\x00\x00"), tc.frames...)
+			input = append(input, append([]byte("TAG"), make([]byte, 125)...)...)
+			for _, tags := range []bool{false, true} {
+				opts := meta.NewParseOptions()
+				opts.ReadTags = tags
+				f, err := AacFileReadFrom(bytes.NewReader(input), opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if f.Properties.Duration.Milliseconds() != tc.ms || f.Properties.AudioBitrate != tc.kbps || f.Properties.OverallBitrate <= tc.kbps {
+					t.Fatalf("properties: %+v", f.Properties)
+				}
+			}
+		})
+	}
+}
+
+func TestADTSPartialFrameAndVariableFlags(t *testing.T) {
+	// A complete 128-byte frame followed by a CRC-protected frame, then a
+	// truncated one. The home bit and copyright ID bit are independent.
+	frame := make([]byte, 128)
+	copy(frame, []byte{0xff, 0xf1, 0x4c, 0x90, 0x10, 0x1f, 0xfc})
+	second := bytes.Clone(frame)
+	second[1], second[3] = 0xf0, 0x88
+	data := append(bytes.Clone(frame), second...)
+	data = append(data, frame[:35]...)
+	opts := meta.NewParseOptions()
+	f, err := AacFileReadFrom(bytes.NewReader(data), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Properties.Duration.Milliseconds() != 43 || f.Properties.Copyrighted {
+		t.Fatalf("unexpected properties %+v", f.Properties)
+	}
+	opts.ParsingMode = meta.ParsingModeStrict
+	if _, err := AacFileReadFrom(bytes.NewReader(data), opts); err == nil {
+		t.Fatal("strict mode accepted a truncated final frame")
+	}
+}

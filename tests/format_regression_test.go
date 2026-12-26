@@ -176,3 +176,63 @@ func TestPrimaryTagGrowThenShrink(t *testing.T) {
 		})
 	}
 }
+
+func TestProbePastID3Footer(t *testing.T) {
+	var b bytes.Buffer
+	tag := NewId3v2Tag()
+	tag.SetFlags(Id3v2TagFlags{Footer: true})
+	tag.SetTitle("prefixed")
+	if err := tag.DumpTo(&b, NewWriteOptions()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b.Bytes(), []byte("3DI")) {
+		t.Fatal("missing footer")
+	}
+	for name, kind := range map[string]FileType{"full_test.flac": FileTypeFlac, "mpc_sv8.mpc": FileTypeMpc, "full_test.ape": FileTypeApe} {
+		data := append(bytes.Clone(b.Bytes()), readAsset(t, name)...)
+		p, err := NewProbe(bytes.NewReader(data)).GuessFileType()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.FileType().OrZero(); got != kind {
+			t.Errorf("%s: detected %v", name, got)
+		}
+	}
+}
+
+func TestReplaceConsecutiveID3Tags(t *testing.T) {
+	raw := readAsset(t, "untagged.aac")
+	var b bytes.Buffer
+	for _, name := range []string{"one", strings.Repeat("two", 1000), "three"} {
+		tag := NewId3v2Tag()
+		tag.SetFlags(Id3v2TagFlags{Footer: true})
+		tag.SetTitle(name)
+		if err := tag.DumpTo(&b, NewWriteOptions()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := NewBytesFile(append(b.Bytes(), raw...))
+	tag := NewId3v2Tag()
+	tag.SetTitle("new")
+	if err := tag.SaveTo(file, NewWriteOptions()); err != nil {
+		t.Fatal(err)
+	}
+	var want bytes.Buffer
+	if err := tag.DumpTo(&want, NewWriteOptions()); err != nil {
+		t.Fatal(err)
+	}
+	want.Write(raw)
+	if !bytes.Equal(file.Bytes(), want.Bytes()) {
+		t.Fatal("stale ID3 tag or changed audio")
+	}
+}
+
+func TestMissingID3FooterPreservesAudio(t *testing.T) {
+	raw := append([]byte("ID3\x04\x00\x10\x00\x00\x00\x00"), readAsset(t, "untagged.aac")...)
+	file := NewBytesFile(bytes.Clone(raw))
+	tag := NewTag(TagTypeID3v2)
+	tag.SetTitle("new")
+	if err := WriteId3v2(file, tag, NewWriteOptions()); err == nil || !bytes.Equal(raw, file.Bytes()) {
+		t.Fatal("missing footer consumed audio")
+	}
+}

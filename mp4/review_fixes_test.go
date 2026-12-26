@@ -442,3 +442,47 @@ func TestFragmentDurationUsesAudioTrackDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("duration %d ms, want 2*10 + 3*15 + 30 + 35", got)
 	}
 }
+
+func TestAudioSpecificConfigBitAlignment(t *testing.T) {
+	for _, tc := range []struct {
+		config   []byte
+		object   AudioObjectType
+		rate     uint32
+		channels uint8
+	}{
+		{[]byte{0x17, 0x80, 0x18, 0x1c, 0x90}, 2, 12345, 2},
+		{[]byte{0xf9, 0x48, 0x40}, 42, 44100, 2},
+		{[]byte{0xf9, 0x5e, 0x00, 0x60, 0x72, 0xe0}, 42, 12345, 8},
+	} {
+		n := byte(len(tc.config))
+		esds := testBox("esds", make([]byte, 4), []byte{3, 20 + n, 0, 1, 0, 4, 15 + n, 0x40}, make([]byte, 12), []byte{5, n}, tc.config)
+		var p Mp4Properties
+		if err := mp4aProperties(bytes.NewReader(esds), meta.ParsingModeStrict, &p); err != nil {
+			t.Errorf("%x: %v", tc.config, err)
+			continue
+		}
+		if p.SampleRate.OrZero() != tc.rate || p.Channels.OrZero() != tc.channels || p.ExtendedAudioObjectType.OrZero() != tc.object {
+			t.Errorf("%x: got type %d rate %d channels %d", tc.config, p.ExtendedAudioObjectType.OrZero(), p.SampleRate.OrZero(), p.Channels.OrZero())
+		}
+	}
+}
+
+func TestDecoderConfigBoundsAndESFlags(t *testing.T) {
+	// DependsOn_ES_ID, URL and OCR_ES_ID all precede DecoderConfigDescriptor.
+	optional := []byte{0, 1, 3, 'u', 'r', 'l', 0, 2}
+	for _, tc := range []struct {
+		size  byte
+		valid bool
+	}{{2, true}, {1, false}} {
+		esds := testBox("esds", make([]byte, 4), []byte{3, 30, 0, 1, 0xe0}, optional, []byte{4, 17, 0x40}, make([]byte, 12), []byte{5, tc.size, 0x12, 0x10})
+		var p Mp4Properties
+		err := mp4aProperties(bytes.NewReader(esds), meta.ParsingModeStrict, &p)
+		if tc.valid {
+			if err != nil || p.SampleRate.OrZero() != 44100 || p.Channels.OrZero() != 2 {
+				t.Errorf("ES flags skipped incorrectly: %+v, %v", p, err)
+			}
+		} else if err == nil {
+			t.Error("read beyond the decoder-specific descriptor")
+		}
+	}
+}

@@ -615,14 +615,13 @@ func mpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp
 					return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 				}
 				if existing, ok := file.ID3v2.Get(); ok {
-					// Merge duplicate tags (issue #87). Rust `continue`s here,
-					// so a duplicate tag's footer is not skipped.
+					// Merge duplicate tags and skip their footers below.
 					for _, fr := range tag.Frames.Frames() {
 						existing.Frames.Insert(fr)
 					}
-					continue
+				} else {
+					file.ID3v2 = meta.Some(tag)
 				}
-				file.ID3v2 = meta.Some(tag)
 			} else {
 				// The extended header has already been consumed by the header
 				// parse; `Size` counts it, so skip only the remainder (Rust

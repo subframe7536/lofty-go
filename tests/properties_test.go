@@ -50,9 +50,10 @@ func TestPropertiesAac(t *testing.T) {
 	p := f.Properties
 	eq(t, "version", p.Version, MpegVersion4)
 	eq(t, "audio_object_type", p.AudioObjectType, AudioObjectTypeAacLowComplexity)
-	eqMs(t, p.Duration, 1474)
-	eq(t, "overall_bitrate", p.OverallBitrate, 117)
-	eq(t, "audio_bitrate", p.AudioBitrate, 117)
+	// 68 complete ADTS frames at 48 kHz, 21,549 audio bytes and 159 tag bytes.
+	eqMs(t, p.Duration, 1451)
+	eq(t, "overall_bitrate", p.OverallBitrate, 120)
+	eq(t, "audio_bitrate", p.AudioBitrate, 119)
 	eq(t, "sample_rate", p.SampleRate, 48000)
 	eq(t, "channels", p.Channels, 2)
 	eq(t, "channel_mask", p.ChannelMask.OrZero(), ChannelMaskStereo)

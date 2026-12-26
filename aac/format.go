@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"time"
 
 	"github.com/subframe7536/lofty-go/id3v1"
@@ -63,39 +64,43 @@ type adtsHeader struct {
 	copyright  bool
 	original   bool
 	length     uint16
-	bitrate    uint32
+	samples    uint64
 	bytes      [7]byte
-	hasCRC     bool
 }
 
-// readAdtsHeader reads an ADTS header at the reader's position, mirroring
-// `ADTSHeader::read`. The reader is left after the header (and CRC, if any).
+// readAdtsHeader reads the fixed seven bytes. The caller advances by frame length.
 func readAdtsHeader(reader io.ReadSeeker, parseMode meta.ParsingMode) (*adtsHeader, error) {
 	var h adtsHeader
 	if _, err := io.ReadFull(reader, h.bytes[:]); err != nil {
 		return nil, err
 	}
 	b := h.bytes
+	if b[0] != 0xff || b[1]&0xf6 != 0xf0 {
+		return nil, nil
+	}
 	if (b[1]>>3)&1 == 0 {
 		h.version = MpegVersion4
 	} else {
 		h.version = MpegVersion2
 	}
-	h.hasCRC = b[1]&1 == 0
+
 	h.objectType = AudioObjectType(((b[2] >> 6) & 0b11) + 1)
 	sfIdx := (b[2] >> 2) & 0b1111
-	if sfIdx == 15 {
+	if aacSampleRates[sfIdx] == 0 {
+		if parseMode != meta.ParsingModeStrict {
+			return nil, nil
+		}
 		return nil, errors.New("file contains an invalid sample frequency index")
 	}
 	h.sampleRate = aacSampleRates[sfIdx]
 	h.channels = ((b[2] & 1) << 2) | ((b[3] >> 6) & 0b11)
 	h.original = (b[3]>>5)&1 == 1
-	h.copyright = (b[3]>>4)&1 == 1
+	h.copyright = (b[3]>>3)&1 == 1
 	h.length = uint16(b[3]&0b11)<<11 | uint16(b[4])<<3 | uint16(b[5])>>5
 	// The length includes the header, so anything shorter cannot be a frame.
 	headerLen := uint16(7)
-	if h.hasCRC {
-		headerLen = 9
+	if b[1]&1 == 0 {
+		headerLen = 9 + 2*uint16(b[6]&3)
 	}
 	if h.length < headerLen {
 		if parseMode == meta.ParsingModeStrict {
@@ -103,31 +108,27 @@ func readAdtsHeader(reader io.ReadSeeker, parseMode meta.ParsingMode) (*adtsHead
 		}
 		return nil, nil
 	}
-	h.bitrate = ((uint32(h.length) * h.sampleRate / 1024) * 8) / 1024
-	if h.hasCRC {
-		if _, err := reader.Seek(2, io.SeekCurrent); err != nil {
-			return nil, err
-		}
-	}
+	// Each raw_data_block carries 1024 samples per channel.
+	h.samples = 1024 * (1 + uint64(b[6]&3))
 	return &h, nil
 }
 
-// adtsHeaderMask compares headers up to the home bit (Rust `HEADER_MASK`).
-const adtsHeaderMask = 0xFFFF_FFE0
+// Ignore the CRC, private, originality and home flags when comparing the
+// stream configuration of adjacent frames.
+const adtsHeaderMask = 0xfffefdc0
 
-// findNextFrame searches for the next ADTS frame, validating it against the
-// header that follows it (Rust `find_next_frame` + `cmp_header`). It returns
-// the header and the absolute offset where the frame ends; the returned end is
-// always strictly greater than the frame's start, so callers that resume
-// scanning from it always make progress.
-func findNextFrame(reader io.ReadSeeker, parseMode meta.ParsingMode) (*adtsHeader, int64, error) {
+// Require the next sync to agree, or an exact match with the audio boundary.
+func findNextFrame(reader io.ReadSeeker, parseMode meta.ParsingMode, audioEnd int64) (*adtsHeader, int64, error) {
 	pos, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return nil, 0, err
 	}
 	for {
-		abs, ok := aacSearchFrameSync(reader, pos)
-		if !ok {
+		abs, ok, err := aacSearchFrameSync(reader, pos, audioEnd)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !ok || audioEnd-abs < 7 {
 			return nil, 0, nil
 		}
 		if _, err := reader.Seek(abs, io.SeekStart); err != nil {
@@ -143,28 +144,31 @@ func findNextFrame(reader io.ReadSeeker, parseMode meta.ParsingMode) (*adtsHeade
 			pos = abs + 7
 			continue
 		}
-		headerLen := int64(7)
-		if h.hasCRC {
-			headerLen = 9
+		if int64(h.length) > audioEnd-abs {
+			if parseMode == meta.ParsingModeStrict {
+				return nil, 0, io.ErrUnexpectedEOF
+			}
+			pos = abs + 1
+			continue
 		}
-		// cmp_header seeks `len.saturating_sub(header_len)` past the header.
-		advance := int64(h.length)
-		if advance < headerLen {
-			advance = headerLen
+		next := abs + int64(h.length)
+		if next == audioEnd {
+			return h, next, nil
 		}
-		next := abs + advance
+		if audioEnd-next < 4 {
+			return nil, 0, nil
+		}
 		var nb [4]byte
 		if _, err := reader.Seek(next, io.SeekStart); err != nil {
-			return nil, 0, nil
+			return nil, 0, err
 		}
 		if _, err := io.ReadFull(reader, nb[:]); err != nil {
-			// Undetermined: no further valid frames can be read
-			return nil, 0, nil
+			return nil, 0, err
 		}
 		if binary.BigEndian.Uint32(nb[:])&adtsHeaderMask == binary.BigEndian.Uint32(h.bytes[:4])&adtsHeaderMask {
 			return h, next, nil
 		}
-		pos = next
+		pos = abs + 1
 	}
 }
 
@@ -204,13 +208,11 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 	if err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	}
-	streamLen := uint64(streamEnd) // #nosec G115 -- streamEnd is a Seek end-of-stream position, always non-negative
+	audioEnd := streamEnd
 	if _, err := reader.Seek(pos, io.SeekStart); err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	}
 
-	var firstHeader *adtsHeader
-	var firstFrameEnd int64
 	var headerBuf [4]byte
 	for {
 		if _, err := io.ReadFull(reader, headerBuf[:]); err != nil {
@@ -226,12 +228,10 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 			if err != nil {
 				return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 			}
-			// Rust quirk: only the declared size is subtracted, not the
-			// 10-byte header.
-			if streamLen < uint64(header.Size) {
+			if int64(header.FullTagSize()) > streamEnd-pos {
 				return nil, &meta.FileParseError{Source: &meta.SizeMismatchError{}}
 			}
-			streamLen -= uint64(header.Size)
+			pos += int64(header.FullTagSize())
 
 			if parseOptions.ReadTags {
 				t, err := id3v2.ParseId3v2Tag(reader, header, parseOptions)
@@ -240,14 +240,12 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 				}
 				if existing, ok := file.ID3v2.Get(); ok {
 					// Duplicate tags have their frames appended (issue #87).
-					// Rust `continue`s here, so a duplicate tag's footer is
-					// neither skipped nor subtracted from the stream length.
 					for _, fr := range t.Frames.Frames() {
 						existing.Frames.Insert(fr)
 					}
-					continue
+				} else {
+					file.ID3v2 = meta.Some(t)
 				}
-				file.ID3v2 = meta.Some(t)
 			} else if _, err := reader.Seek(int64(header.ContentSize()), io.SeekCurrent); err != nil {
 				// Rust leaves the content unskipped here and relies on frame
 				// validation to step over it; skipping it is equivalent
@@ -256,10 +254,6 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 			}
 
 			if header.Flags.Footer {
-				if streamLen < 10 {
-					return nil, &meta.FileParseError{Source: &meta.SizeMismatchError{}}
-				}
-				streamLen -= 10
 				if _, err := reader.Seek(10, io.SeekCurrent); err != nil {
 					return nil, &meta.FileParseError{Source: err}
 				}
@@ -267,68 +261,56 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 			continue
 		}
 
-		// Tags might be followed by junk bytes before the first ADTS frame
-		if _, err := reader.Seek(-4, io.SeekCurrent); err != nil {
-			return nil, &meta.FileParseError{Source: err}
-		}
-		h, end, err := findNextFrame(reader, parseOptions.ParsingMode)
-		if err != nil {
-			return nil, &meta.FileParseError{Source: err}
-		}
-		if h != nil {
-			firstHeader, firstFrameEnd = h, end
-		}
 		break
 	}
 
 	// Rust's aac reader only searches for ID3v1 at the end — there is no
 	// APE scan (and no -32 seek) in `aac/read.rs`.
-	if t, _, _, foundI, err := id3v1.FindId3v1(reader, parseOptions.ReadTags, parseOptions.ParsingMode); err != nil {
+	if t, tagStart, _, foundI, err := id3v1.FindId3v1(reader, parseOptions.ReadTags, parseOptions.ParsingMode); err != nil {
 		return nil, &meta.FileParseError{Source: &meta.TagParseError{TagType: meta.TagTypeID3v1, HasTagType: true, Source: err}}
 	} else if foundI {
-		if streamLen < 128 {
-			return nil, &meta.FileParseError{Source: &meta.SizeMismatchError{}}
-		}
-		streamLen -= 128
+		audioEnd = tagStart
 		if parseOptions.ReadTags {
 			file.ID3v1 = meta.Some(t)
 		}
 	}
 
 	if parseOptions.ReadProperties {
-		if firstHeader == nil {
-			// The search for sync bits was unsuccessful
-			return nil, &meta.FileParseError{Source: errors.New("file contains an invalid frame")}
-		}
-		if firstHeader.sampleRate == 0 && parseOptions.ParsingMode == meta.ParsingModeStrict {
-			return nil, &meta.FileParseError{Source: errors.New("file specifies a sample rate of 0")}
-		}
-		if firstHeader.bitrate == 0 {
-			return nil, &meta.FileParseError{Source: errors.New("file specifies a bitrate of 0")}
-		}
-
-		// Read as many frames as we can to try and find the average bitrate
-		if _, err := reader.Seek(firstFrameEnd, io.SeekStart); err != nil {
+		if _, err := reader.Seek(pos, io.SeekStart); err != nil {
 			return nil, &meta.FileParseError{Source: err}
 		}
-		bitrateSum := uint64(firstHeader.bitrate)
-		frameCount := uint64(1)
-		for {
-			h, end, err := findNextFrame(reader, parseOptions.ParsingMode)
+		firstHeader, next, err := findNextFrame(reader, parseOptions.ParsingMode, audioEnd)
+		if err != nil {
+			return nil, &meta.FileParseError{Source: err}
+		}
+		if firstHeader == nil {
+			return nil, &meta.FileParseError{Source: errors.New("file contains an invalid frame")}
+		}
+		// Walk known frame boundaries directly. Do not scan the payload for sync
+		// bytes or use the rounded bitrate of a VBR frame to estimate its duration.
+		samples := firstHeader.samples
+		audioBytes := uint64(firstHeader.length)
+		for audioEnd-next >= 7 {
+			if _, err := reader.Seek(next, io.SeekStart); err != nil {
+				return nil, &meta.FileParseError{Source: err}
+			}
+			h, err := readAdtsHeader(reader, parseOptions.ParsingMode)
 			if err != nil {
 				return nil, &meta.FileParseError{Source: err}
 			}
-			if h == nil {
+			if h == nil || binary.BigEndian.Uint32(h.bytes[:4])&adtsHeaderMask != binary.BigEndian.Uint32(firstHeader.bytes[:4])&adtsHeaderMask {
 				break
 			}
-			bitrateSum += uint64(h.bitrate)
-			frameCount++
-			if _, err := reader.Seek(end, io.SeekStart); err != nil {
-				return nil, &meta.FileParseError{Source: err}
+			if int64(h.length) > audioEnd-next {
+				if parseOptions.ParsingMode == meta.ParsingModeStrict {
+					return nil, &meta.FileParseError{Source: io.ErrUnexpectedEOF}
+				}
+				break
 			}
+			audioBytes += uint64(h.length)
+			samples += h.samples
+			next += int64(h.length)
 		}
-		avg := uint32(bitrateSum / frameCount) // #nosec G115 -- an average of uint32 bitrate values cannot exceed the largest individual bitrate, so it always fits in uint32
-
 		p := &file.Properties
 		p.Version = firstHeader.version
 		p.AudioObjectType = firstHeader.objectType
@@ -337,33 +319,34 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 		p.ChannelMask = meta.ChannelMaskFromMp4Channels(firstHeader.channels)
 		p.Copyrighted = firstHeader.copyright
 		p.Original = firstHeader.original
-		if avg > 0 {
-			p.AudioBitrate = avg
-			p.OverallBitrate = avg
-			p.Duration = util.DurationFromMillis(util.SaturatingMul(streamLen, 8) / uint64(avg))
+		rate := uint64(p.SampleRate)
+		p.Duration = util.DurationFromMillis(util.MulDivRound(samples, 1000, rate))
+		bitrate := func(size uint64) uint32 {
+			return uint32(min(util.MulDivRound(size, 8*rate, samples*1000), math.MaxUint32))
 		}
+		p.AudioBitrate = bitrate(audioBytes)
+		p.OverallBitrate = bitrate(uint64(streamEnd - startPos)) // #nosec G115 -- a complete frame lies within this range
 	}
 	return &file, nil
 }
 
-// aacSearchFrameSync scans for an 11-bit frame sync (0xFF followed by a byte
-// whose top 3 bits are set) starting at pos, returning the absolute offset.
-func aacSearchFrameSync(reader io.ReadSeeker, pos int64) (int64, bool) {
-	if _, err := reader.Seek(pos, io.SeekStart); err != nil {
-		return 0, false
+// ADTS uses a 12-bit sync word and two zero layer bits.
+func aacSearchFrameSync(reader io.ReadSeeker, pos, end int64) (int64, bool, error) {
+	if end-pos < 7 {
+		return 0, false, nil
 	}
-	offset, found, err := util.ChunkedScan(reader, 1, -1, func(window []byte) int {
+	if _, err := reader.Seek(pos, io.SeekStart); err != nil {
+		return 0, false, err
+	}
+	offset, found, err := util.ChunkedScan(reader, 1, end-pos, func(window []byte) int {
 		for i := 0; i+1 < len(window); i++ {
-			if window[i] == 0xFF && window[i+1]>>5 == 0b111 {
+			if window[i] == 0xff && window[i+1]&0xf6 == 0xf0 {
 				return i
 			}
 		}
 		return -1
 	})
-	if err != nil || !found {
-		return 0, false
-	}
-	return pos + offset, true
+	return pos + offset, found, err
 }
 
 // FileType implements AudioFile.
