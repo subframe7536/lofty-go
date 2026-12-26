@@ -389,7 +389,7 @@ func wvExtendedMetaInfo(content []byte, p *WavPackProperties, mode meta.ParsingM
 				return &WavPackParseError{Message: "unable to extract channel information"}
 			}
 			// Consume the channel count before decoding the mask.
-channels := uint16(content[pos])
+			channels := uint16(content[pos])
 			pos++
 			size--
 			var mask uint32

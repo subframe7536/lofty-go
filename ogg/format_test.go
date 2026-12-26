@@ -618,3 +618,15 @@ func TestOggPagerPacketRemainder(t *testing.T) {
 		t.Fatalf("remainder.data = %q, want %q", remainder.data, packetsData[1])
 	}
 }
+
+func TestWriteRejectsInterleavedHeaderPages(t *testing.T) {
+	first := oggTestPage(0, 0, oggPageBOS, [][]byte{oggTestVorbisIdent(), oggTestVorbisComment("test")})
+	other := &OggPage{headerType: oggPageBOS, serial: 2, segments: []byte{4}, data: []byte("data")}
+	raw := append(first, other.AsBytes()...)
+	raw = append(raw, oggTestPage(1, 0, 0, [][]byte{oggTestSetup()})...)
+	file := util.NewBytesFile(bytes.Clone(raw))
+	err := oggWriteVorbisCommentsImpl(file, meta.FileTypeVorbis, oggTestWriteOptions(), func(string) *vorbis.VorbisCommentsTag { return &vorbis.VorbisCommentsTag{} })
+	if err == nil || !bytes.Equal(file.Bytes(), raw) {
+		t.Fatal("interleaved headers must not be rewritten as one stream")
+	}
+}

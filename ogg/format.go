@@ -588,6 +588,10 @@ const oggMaxWrittenSegmentCount = 32
 // the packets and a synthetic remainder page when the last packet ends mid-page
 // (mirroring ogg_pager::Packets::read_count).
 func OggReadCountPackets(reader io.ReadSeeker, count int) ([][]byte, *OggPage, uint32, error) {
+	return oggReadPackets(reader, count, false)
+}
+
+func oggReadPackets(reader io.ReadSeeker, count int, singleStream bool) ([][]byte, *OggPage, uint32, error) {
 	// ogg_pager: zero and values below -1 are an empty successful read.
 	if count == 0 || count < -1 {
 		return nil, nil, 0, nil
@@ -611,6 +615,9 @@ func OggReadCountPackets(reader io.ReadSeeker, count int) ([][]byte, *OggPage, u
 		}
 		if len(packets) == 0 && current == nil {
 			serial = page.serial
+		} else if singleStream && page.serial != serial {
+			// Repagination cannot merge header packets from different logical streams.
+			return nil, nil, 0, &OggParseError{Message: "interleaved Ogg headers cannot be rewritten"}
 		}
 		pos := 0
 		for segIdx, s := range page.segments {
@@ -788,7 +795,7 @@ func oggWriteVorbisCommentsImpl(file meta.FileLike, ft meta.FileType, writeOptio
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
-	packets, remainder, serial, err := OggReadCountPackets(file, headerPacketCount)
+	packets, remainder, serial, err := oggReadPackets(file, headerPacketCount, true)
 	if err != nil {
 		return &meta.FileEncodingError{Source: &OggParseError{Source: err}}
 	}

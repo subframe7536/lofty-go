@@ -421,7 +421,7 @@ func mp4FileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp4
 	}
 	moovEnd := moov.pos + int64(moov.size) // #nosec G115 -- box payload size validated <= the enclosing bound by mp4ReadBoxBound, whose avail derives from int64 stream positions
 	var ilstTag *Ilst
-	var traks []*mp4BoxHeader
+	var traks []movieTrack
 
 	for {
 		pos, _ := mr.Seek(0, io.SeekCurrent)
@@ -450,7 +450,7 @@ func mp4FileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp4
 					return nil, &meta.FileParseError{Source: &Mp4ParseError{Source: err}}
 				}
 				if mdia != nil {
-					traks = append(traks, mdia)
+					traks = append(traks, movieTrack{h, mdia})
 				}
 			}
 		case "udta":
@@ -483,7 +483,8 @@ func mp4FileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp4
 	}
 
 	if parseOptions.ReadProperties {
-		if err := mp4ReadProperties(mr, traks, fileLen, mdatLen, parseOptions, &file.Properties); err != nil {
+		source := fragmentSource{reader, &mp4BoxHeader{pos: start, size: fileLen}, moov}
+		if err := mp4ReadProperties(mr, traks, source, fileLen, mdatLen, parseOptions, &file.Properties); err != nil {
 			return nil, &meta.FileParseError{Source: err}
 		}
 	}
@@ -522,18 +523,20 @@ func mp4Children(reader io.ReadSeeker, h *mp4BoxHeader, mode meta.ParsingMode, f
 	}
 }
 
+type movieTrack struct{ trak, mdia *mp4BoxHeader }
+
 // mp4ReadProperties mirrors Rust's mp4::read_properties: the duration comes
 // from the audio track's mdhd, the stream info from its stsd entry, and the
 // bitrate from mdat size + stts.
-func mp4ReadProperties(reader io.ReadSeeker, traks []*mp4BoxHeader, fileLen uint64, mdatLen meta.Option[uint64], parseOptions meta.ParseOptions, p *Mp4Properties) error {
+func mp4ReadProperties(reader io.ReadSeeker, traks []movieTrack, source fragmentSource, fileLen uint64, mdatLen meta.Option[uint64], parseOptions meta.ParseOptions, p *Mp4Properties) error {
 	var mdhd, minf *mp4BoxHeader
-	audioTrack := false
+	var audioTrack *mp4BoxHeader
 	// Search all traks for the first audio track (hdlr == "soun"). Rust's
 	// mdia scan propagates `next()?` errors in all modes.
-	for _, mdia := range traks {
+	for _, track := range traks {
 		mdhd, minf = nil, nil
 		isAudio := false
-		walkErr := mp4Children(reader, mdia, parseOptions.ParsingMode, func(c *mp4BoxHeader) bool {
+		walkErr := mp4Children(reader, track.mdia, parseOptions.ParsingMode, func(c *mp4BoxHeader) bool {
 			switch string(c.name[:]) {
 			case "mdhd":
 				mdhd = c
@@ -555,11 +558,11 @@ func mp4ReadProperties(reader io.ReadSeeker, traks []*mp4BoxHeader, fileLen uint
 			return &Mp4ParseError{Source: walkErr}
 		}
 		if isAudio {
-			audioTrack = true
+			audioTrack = track.trak
 			break
 		}
 	}
-	if !audioTrack {
+	if audioTrack == nil {
 		return &Mp4ParseError{Message: "file contains no audio tracks"}
 	}
 	if mdhd == nil {
@@ -594,7 +597,11 @@ func mp4ReadProperties(reader io.ReadSeeker, traks []*mp4BoxHeader, fileLen uint
 		duration = uint64(binary.BigEndian.Uint32(fb[12:]))
 	}
 	if timescale > 0 {
-		p.Duration = util.DurationFromMillis(util.MulDivRound(duration, 1000, timescale))
+		if duration == 0 {
+			p.Duration = util.DurationFromMillis(util.MulDivRound(source.duration(audioTrack), 1000, timescale))
+		} else {
+			p.Duration = util.DurationFromMillis(util.MulDivRound(duration, 1000, timescale))
+		}
 	}
 	if minf == nil {
 		return nil
@@ -1240,13 +1247,13 @@ func mp4UpdateChunkOffsets(file meta.FileLike, moov *mp4BoxHeader, fragments []*
 			return &meta.FileEncodingError{Source: err}
 		}
 	}
-	for _, moof := range fragments {
-		// moof is top-level — its position may have shifted with the edit
-		moofStart := moof.pos
-		if moofStart >= shiftPos {
-			moofStart += delta
+	for _, fragment := range fragments {
+		// Both moof and mfra can follow the edited movie.
+		fragmentStart := fragment.pos
+		if fragmentStart >= shiftPos {
+			fragmentStart += delta
 		}
-		if err := mp4WalkOffsetAtoms(file, moofStart, moofStart+int64(moof.size), true, shiftPos, delta); err != nil { // #nosec G115 -- box payload size validated <= the enclosing bound by mp4ReadBoxBound, whose avail derives from int64 stream positions
+		if err := mp4WalkOffsetAtoms(file, fragmentStart, fragmentStart+int64(fragment.size), true, shiftPos, delta); err != nil { // #nosec G115 -- box payload size validated <= the enclosing bound by mp4ReadBoxBound, whose avail derives from int64 stream positions
 			return &meta.FileEncodingError{Source: err}
 		}
 	}
@@ -1255,7 +1262,7 @@ func mp4UpdateChunkOffsets(file meta.FileLike, moov *mp4BoxHeader, fragments []*
 
 // mp4WalkOffsetAtoms recursively walks container children between start and
 // end, adjusting offset atoms it finds.
-func mp4WalkOffsetAtoms(file meta.FileLike, start, end int64, tfhdMode bool, shiftPos, delta int64) error {
+func mp4WalkOffsetAtoms(file meta.FileLike, start, end int64, fragmentMode bool, shiftPos, delta int64) error {
 	for pos := start; pos+8 <= end; {
 		if _, err := file.Seek(pos, io.SeekStart); err != nil {
 			return err
@@ -1273,18 +1280,20 @@ func mp4WalkOffsetAtoms(file meta.FileLike, start, end int64, tfhdMode bool, shi
 		name := string(h.name[:])
 		var adjErr error
 		switch {
-		case !tfhdMode && name == "stco":
-			adjErr = mp4ShiftStco(file, h, shiftPos, delta)
-		case !tfhdMode && name == "co64":
-			adjErr = mp4ShiftCo64(file, h, shiftPos, delta)
-		case tfhdMode && name == "tfhd":
+		case !fragmentMode && name == "stco":
+			adjErr = mp4ShiftChunks(file, h, 4, shiftPos, delta)
+		case !fragmentMode && name == "co64":
+			adjErr = mp4ShiftChunks(file, h, 8, shiftPos, delta)
+		case fragmentMode && name == "tfra":
+			adjErr = mp4ShiftTfra(file, h, shiftPos, delta)
+		case fragmentMode && name == "tfhd":
 			adjErr = mp4ShiftTfhd(file, h, shiftPos, delta)
 		}
 		if adjErr != nil {
 			return adjErr
 		}
 		if mp4OffsetUpdateContainers[name] {
-			if err := mp4WalkOffsetAtoms(file, h.pos, atomEnd, tfhdMode, shiftPos, delta); err != nil {
+			if err := mp4WalkOffsetAtoms(file, h.pos, atomEnd, fragmentMode, shiftPos, delta); err != nil {
 				return err
 			}
 		}
@@ -1293,71 +1302,94 @@ func mp4WalkOffsetAtoms(file meta.FileLike, start, end int64, tfhdMode bool, shi
 	return nil
 }
 
-// mp4ShiftStco updates the u32 chunk offsets inside an stco atom.
-func mp4ShiftStco(file meta.FileLike, h *mp4BoxHeader, shiftPos, delta int64) error {
-	// version (1) + flags (3) + entry count (4) + u32 entries
+// Both sample tables use a FullBox header and a 32-bit entry count.
+func mp4ShiftChunks(file meta.FileLike, h *mp4BoxHeader, width, shiftPos, delta int64) error {
+	if h.size < 8 {
+		return &meta.SizeMismatchError{}
+	}
 	count, err := mp4ReadU32At(file, h.pos+4)
 	if err != nil {
 		return err
 	}
-	maxEntries := int64(0)
-	if h.size > 8 {
-		maxEntries = (int64(h.size) - 8) / 4 // #nosec G115 -- guarded by the h.size > 8 check above, and negative sizes are filtered by the int64(h.size) < 0 guard in mp4WalkOffsetAtoms
+	if uint64(count)*uint64(width) > h.size-8 {
+		return &meta.SizeMismatchError{}
 	}
-	if int64(count) < maxEntries {
-		maxEntries = int64(count)
-	}
-	for i := int64(0); i < maxEntries; i++ {
-		entryPos := h.pos + 8 + i*4
-		off, err := mp4ReadU32At(file, entryPos)
-		if err != nil {
-			return err
-		}
-		if int64(off) < shiftPos {
-			continue
-		}
-		if err := mp4WriteU32At(file, entryPos, uint32(int64(off)+delta)); err != nil { // #nosec G115 -- mirrors Rust `(i64::from(read_offset) + difference) as u32` cast in AtomWriterCompanion::update_offsets; truncation is intentional parity
+	for i := range int64(count) {
+		if err := mp4ShiftOffset(file, h.pos+8+i*width, width, shiftPos, delta); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// mp4ShiftCo64 updates the u64 chunk offsets inside a co64 atom.
-func mp4ShiftCo64(file meta.FileLike, h *mp4BoxHeader, shiftPos, delta int64) error {
-	count, err := mp4ReadU32At(file, h.pos+4)
-	if err != nil {
+// tfra stores an absolute moof offset after each timestamp. The last
+// three fields in each entry use independent widths encoded as size-1.
+func mp4ShiftTfra(file meta.FileLike, h *mp4BoxHeader, shiftPos, delta int64) error {
+	if h.size < 16 {
+		return &meta.SizeMismatchError{}
+	}
+	var header [16]byte
+	if _, err := file.Seek(h.pos, io.SeekStart); err != nil {
 		return err
 	}
-	maxEntries := int64(0)
-	if h.size > 8 {
-		maxEntries = (int64(h.size) - 8) / 8 // #nosec G115 -- guarded by the h.size > 8 check above, and negative sizes are filtered by the int64(h.size) < 0 guard in mp4WalkOffsetAtoms
+	if _, err := io.ReadFull(file, header[:]); err != nil {
+		return err
 	}
-	if int64(count) < maxEntries {
-		maxEntries = int64(count)
+	if header[0] > 1 {
+		return &Mp4ParseError{Message: "unsupported tfra version"}
 	}
-	for i := int64(0); i < maxEntries; i++ {
-		entryPos := h.pos + 8 + i*8
-		var b [8]byte
-		if _, err := file.Seek(entryPos, io.SeekStart); err != nil {
-			return err
-		}
-		if _, err := io.ReadFull(file, b[:]); err != nil {
-			return err
-		}
-		off := binary.BigEndian.Uint64(b[:])
-		if int64(off) < shiftPos { // #nosec G115 -- mirrors Rust's u64 offset comparison in AtomWriterCompanion::update_offsets; the write arithmetic is the parity `as` cast
-			continue
-		}
-		binary.BigEndian.PutUint64(b[:], uint64(int64(off)+delta)) // #nosec G115 -- mirrors Rust `(read_offset as i64 + difference) as u64` cast in AtomWriterCompanion::update_offsets; truncation is intentional parity
-		if _, err := file.Seek(entryPos, io.SeekStart); err != nil {
-			return err
-		}
-		if _, err := file.Write(b[:]); err != nil {
+	width := 4 + 4*int64(header[0])
+	sizes := header[11]
+	trafWidth := 1 + int64((sizes>>4)&3)
+	trunWidth := 1 + int64((sizes>>2)&3)
+	sampleWidth := 1 + int64(sizes&3)
+	stride := 2*width + trafWidth + trunWidth + sampleWidth
+	count := binary.BigEndian.Uint32(header[12:])
+	if uint64(count)*uint64(stride) > h.size-16 {
+		return &meta.SizeMismatchError{}
+	}
+	for i := range int64(count) {
+		if err := mp4ShiftOffset(file, h.pos+16+i*stride+width, width, shiftPos, delta); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Reject unrepresentable offsets while the write is still staged in memory.
+func mp4ShiftOffset(file meta.FileLike, pos, width, shiftPos, delta int64) error {
+	var buf [8]byte
+	field := buf[8-width:]
+	if _, err := file.Seek(pos, io.SeekStart); err != nil {
+		return err
+	}
+	if _, err := io.ReadFull(file, field); err != nil {
+		return err
+	}
+	off := binary.BigEndian.Uint64(buf[:])
+	if off < uint64(shiftPos) {
+		return nil
+	}
+	if delta < 0 {
+		if off < uint64(-delta) {
+			return &meta.SizeMismatchError{}
+		}
+		off -= uint64(-delta)
+	} else {
+		if math.MaxUint64-off < uint64(delta) {
+			return &meta.TooMuchDataError{}
+		}
+		off += uint64(delta)
+	}
+	if width == 4 && off > math.MaxUint32 {
+		return &meta.TooMuchDataError{}
+	}
+	binary.BigEndian.PutUint64(buf[:], off)
+	if _, err := file.Seek(pos, io.SeekStart); err != nil {
+		return err
+	}
+	_, err := file.Write(field)
+	return err
 }
 
 // mp4ShiftTfhd updates a tfhd atom's base data offset when present.
@@ -1379,21 +1411,7 @@ func mp4ShiftTfhd(file meta.FileLike, h *mp4BoxHeader, shiftPos, delta int64) er
 	if h.size < 16 {
 		return &meta.SizeMismatchError{}
 	}
-	entryPos := h.pos + 8
-	var ob [8]byte
-	if _, err := io.ReadFull(file, ob[:]); err != nil {
-		return err
-	}
-	off := binary.BigEndian.Uint64(ob[:])
-	if int64(off) < shiftPos { // #nosec G115 -- mirrors Rust's u64 offset comparison in AtomWriterCompanion::update_offsets; the write arithmetic is the parity `as` cast
-		return nil
-	}
-	binary.BigEndian.PutUint64(ob[:], uint64(int64(off)+delta)) // #nosec G115 -- mirrors Rust `(read_offset as i64 + difference) as u64` cast in AtomWriterCompanion::update_offsets; truncation is intentional parity
-	if _, err := file.Seek(entryPos, io.SeekStart); err != nil {
-		return err
-	}
-	_, err := file.Write(ob[:])
-	return err
+	return mp4ShiftOffset(file, h.pos+8, 8, shiftPos, delta)
 }
 
 func mp4ReadU32At(file meta.FileLike, pos int64) (uint32, error) {
@@ -1405,16 +1423,6 @@ func mp4ReadU32At(file meta.FileLike, pos int64) (uint32, error) {
 		return 0, err
 	}
 	return binary.BigEndian.Uint32(b[:]), nil
-}
-
-func mp4WriteU32At(file meta.FileLike, pos int64, v uint32) error {
-	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], v)
-	if _, err := file.Seek(pos, io.SeekStart); err != nil {
-		return err
-	}
-	_, err := file.Write(b[:])
-	return err
 }
 
 // mp4FreeAtom builds a `free` padding atom of `size` bytes (header included).
@@ -1661,7 +1669,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 		return &meta.FileEncodingError{Source: err}
 	}
 
-	// Find moov (+ moof for tfhd offset updates), then ilst via udta/meta
+	// Find the movie, fragments and random access indexes before editing ilst.
 	var moov *mp4BoxHeader
 	var fragments []*mp4BoxHeader
 	for {
@@ -1682,7 +1690,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 			if moov == nil {
 				moov = h
 			}
-		case "moof":
+		case "moof", "mfra":
 			fragments = append(fragments, h)
 		}
 		if err := mp4SkipBox(file, h); err != nil {

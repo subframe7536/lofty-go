@@ -180,6 +180,7 @@ func TestWavOverallBitrateWalkEndInvalidFourCC(t *testing.T) {
 	data := wavWith(wavFmtChunk(), riffChunk("data", audio, false))
 	data = append(data, make([]byte, 16)...) // trailing junk: invalid FourCC
 
+	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8)) // Keep the malformed chunk inside the declared stream.
 	f, err := WavFileReadFrom(bytes.NewReader(data), meta.NewParseOptions())
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +199,7 @@ func TestWavOverallBitrateWalkEndOversizedChunk(t *testing.T) {
 	data = binary.LittleEndian.AppendUint32(data, 0x7FFFFFFF)
 	data = append(data, make([]byte, 8)...)
 
+	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8)) // Keep the malformed chunk inside the declared stream.
 	f, err := WavFileReadFrom(bytes.NewReader(data), meta.NewParseOptions())
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +228,7 @@ func TestAiffOverallBitrateWalkEndInvalidFourCC(t *testing.T) {
 	data := aiffWith("AIFF", formChunk("COMM", aiffComm(80, f80Rate8000), false), formChunk("SSND", ssnd, false))
 	data = append(data, make([]byte, 16)...)
 
+	binary.BigEndian.PutUint32(data[4:], uint32(len(data)-8)) // Keep the malformed chunk inside the declared stream.
 	f, err := AiffFileReadFrom(bytes.NewReader(data), meta.NewParseOptions())
 	if err != nil {
 		t.Fatal(err)
@@ -491,5 +494,50 @@ func TestAiffWriteId3ReplaceMovesChunkToEnd(t *testing.T) {
 	want := aiffWith("AIFF", comm, ssnd, iffEncodeId3v2Chunk(fillBytes(9, 'b'), binary.BigEndian, wo))
 	if !bytes.Equal(file.Bytes(), want) {
 		t.Fatalf("got % x\nwant % x", file.Bytes(), want)
+	}
+}
+
+func TestAiffTextRespectsFormBoundary(t *testing.T) {
+	trailer := formChunk("NAME", []byte("outside!"), false)
+	audio := formChunk("SSND", make([]byte, 16), false)
+	raw := aiffWith("AIFF", formChunk("COMM", make([]byte, 18), false), audio)
+	file := meta.NewBytesFile(append(raw, trailer...))
+	tag := &AiffTextTag{}
+	tag.SetTitle("inside")
+	if err := aiffWriteTextChunks(file, tag, meta.NewWriteOptions()); err != nil {
+		t.Fatal(err)
+	}
+	out := file.Bytes()
+	if !bytes.HasSuffix(out, append(audio, trailer...)) || int(binary.BigEndian.Uint32(out[4:]))+8 != len(out)-len(trailer) {
+		t.Fatal("modified data beyond FORM")
+	}
+}
+
+func TestWavReplaceOddInfoList(t *testing.T) {
+	audio := riffChunk("data", []byte{1, 2, 3, 4}, false)
+	for _, pad := range []bool{false, true} {
+		info := riffChunk("LIST", append([]byte("INFO"), riffChunk("INAM", []byte("ab\x00"), false)...), pad)
+		file := meta.NewBytesFile(wavWith(wavFmtChunk(), info, audio))
+		if err := wavWriteRiffInfoTag(file, &RiffInfoTag{}, meta.NewWriteOptions()); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(file.Bytes(), wavWith(wavFmtChunk(), audio)) {
+			t.Fatalf("misaligned audio with pad=%v", pad)
+		}
+	}
+}
+
+func TestIgnoreMetadataOutsideDeclaredStream(t *testing.T) {
+	aiff := aiffWith("AIFF", formChunk("COMM", aiffComm(80, f80Rate8000), false))
+	aiff = append(aiff, formChunk("NAME", []byte("external"), false)...)
+	a, err := AiffFileReadFrom(bytes.NewReader(aiff), tagOnlyOptions())
+	if err != nil || a.ContainsTag() {
+		t.Fatalf("unexpected AIFF trailer tag or error: %v", err)
+	}
+	wav := wavWith(wavFmtChunk())
+	wav = append(wav, riffChunk("LIST", append([]byte("INFO"), riffChunk("INAM", []byte("title\x00"), false)...), false)...)
+	w, err := WavFileReadFrom(bytes.NewReader(wav), tagOnlyOptions())
+	if err != nil || w.ContainsTag() {
+		t.Fatalf("unexpected WAV trailer tag or error: %v", err)
 	}
 }

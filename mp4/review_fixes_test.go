@@ -368,3 +368,77 @@ func TestMp4aChannelConfigurationSeven(t *testing.T) {
 		t.Fatal(p.Channels)
 	}
 }
+
+func TestFragmentRandomAccessIndex(t *testing.T) {
+	for _, version := range []byte{0, 1} {
+		data := append(testBox("ftyp", []byte("isom")), testBox("moov")...)
+		start := len(data)
+		data = append(data, testBox("moof", testBox("traf"))...)
+		width := 4 + 4*int(version)
+		payload := make([]byte, 16)
+		payload[0], payload[7], payload[11], payload[15] = version, 1, 0x1f, 2
+		for range 2 {
+			payload = append(payload, make([]byte, 2*width)...)
+			payload[len(payload)-1] = byte(start)
+			payload = append(payload, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+		}
+		data = append(data, testBox("mfra", testBox("tfra", payload))...)
+		file := meta.NewBytesFile(data)
+		tag := &Ilst{}
+		tag.SetTitle("title")
+		if err := mp4WriteIlstData(file, tag, meta.NewWriteOptions()); err != nil {
+			t.Fatal(err)
+		}
+		out := file.Bytes()
+		want := bytes.Index(out, []byte("moof")) - 4
+		pos := bytes.Index(out, []byte("tfra")) + 20 + width
+		for range 2 {
+			if got := binary.BigEndian.Uint32(out[pos+width-4:]); int(got) != want {
+				t.Fatalf("v%d offset %d, want %d", version, got, want)
+			}
+			pos += 2*width + 10
+		}
+	}
+}
+
+func TestOffsetOverflowLeavesOriginalIntact(t *testing.T) {
+	for _, name := range []string{"stco", "co64"} {
+		payload := []byte{0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255}
+		if name == "co64" {
+			payload = append(payload, 255, 255, 255, 255)
+		}
+		data := append(testBox("ftyp", []byte("isom")), testBox("moov", testBox("trak", testBox("mdia", testBox("minf", testBox("stbl", testBox(name, payload))))))...)
+		file := meta.NewBytesFile(bytes.Clone(data))
+		tag := &Ilst{}
+		tag.SetTitle("grow")
+		var overflow *meta.TooMuchDataError
+		if err := mp4WriteIlstData(file, tag, meta.NewWriteOptions()); !errors.As(err, &overflow) || !bytes.Equal(file.Bytes(), data) {
+			t.Fatalf("%s overflow: %v", name, err)
+		}
+	}
+}
+
+func TestFragmentDurationUsesAudioTrackDefaultsAndOverrides(t *testing.T) {
+	words := func(values ...uint32) []byte {
+		var out []byte
+		for _, v := range values {
+			out = binary.BigEndian.AppendUint32(out, v)
+		}
+		return out
+	}
+	mdia := testBox("mdia", testBox("mdhd", words(0, 0, 0, 1000, 0)), testBox("hdlr", words(0, 0), []byte("soun")))
+	trak := testBox("trak", testBox("tkhd", words(0, 0, 0, 7)), mdia)
+	mvex := testBox("mvex", testBox("trex", words(0, 7, 1, 10, 0, 0)))
+	movie := testBox("moov", trak, mvex)
+	other := testBox("traf", testBox("tfhd", words(8, 2, 500)), testBox("trun", words(0, 20)))
+	first := testBox("traf", testBox("tfhd", words(0, 7)), testBox("trun", words(0, 2)))
+	second := testBox("traf", testBox("tfhd", words(11, 7, 0, 0, 1, 15)), testBox("trun", words(0, 3)), testBox("trun", words(0x305, 2, 100, 0, 30, 300, 35, 400)))
+	data := bytes.Join([][]byte{testFtyp(), movie, testBox("moof", other, first), testBox("moof", second)}, nil)
+	f, err := Mp4FileReadFrom(bytes.NewReader(data), meta.NewParseOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Properties.Duration.Milliseconds(); got != 130 {
+		t.Fatalf("duration %d ms, want 2*10 + 3*15 + 30 + 35", got)
+	}
+}

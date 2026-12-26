@@ -629,10 +629,12 @@ func wavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Wav
 	var fmtData []byte
 	var totalSamples, streamLen uint32
 
-	// Mirrors Rust's `Chunks` walker: bounded by the file size after the
-	// 12-byte RIFF header, with FourCC and size validation honored per
-	// meta.ParsingMode.
-	remaining := int64(fileLength) - 12 // #nosec G115 -- fileLength derives from a difference of non-negative int64 stream positions, so the int64 round-trip is lossless
+	// The enclosing chunk size includes the four-byte form type.
+	declared := int64(binary.LittleEndian.Uint32(hdr[4:]))
+	remaining := int64(fileLength) - 12
+	if declared >= 4 {
+		remaining = min(remaining, declared-4)
+	}
 	for remaining >= 8 {
 		fcc, size, ok, herr := iffReadChunkHeader(reader, binary.LittleEndian, remaining, parseOptions.ParsingMode)
 		if herr != nil {
@@ -1150,8 +1152,11 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 			}
 			if bytes.Equal(sub[:], infoPreamble) {
 				listStart = pos
-				// Rust replaces exactly 8+size; a pad byte is NOT consumed
 				listEnd = pos + 8 + int64(size)
+				if _, err := file.Seek(listEnd, io.SeekStart); err != nil {
+					return &meta.FileEncodingError{Source: err}
+				}
+				listEnd += int64(iffCorrectPosition(file, size, scanBound))
 				break
 			}
 		}
@@ -1693,8 +1698,12 @@ func aiffFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Ai
 	var comm []byte
 	var ssndSize uint32
 
-	// Same `Chunks` walker semantics as the WAV reader (big-endian sizes).
-	remaining := int64(fileLength) - 12 // #nosec G115 -- fileLength derives from a difference of non-negative int64 stream positions, so the int64 round-trip is lossless
+	// The enclosing chunk size includes the four-byte form type.
+	declared := int64(binary.BigEndian.Uint32(hdr[4:]))
+	remaining := int64(fileLength) - 12
+	if declared >= 4 {
+		remaining = min(remaining, declared-4)
+	}
 	for remaining >= 8 {
 		fcc, size, ok, herr := iffReadChunkHeader(reader, binary.BigEndian, remaining, parseOptions.ParsingMode)
 		if herr != nil {
@@ -2106,8 +2115,12 @@ func aiffWriteTextChunks(file meta.FileLike, tag *AiffTextTag, writeOptions meta
 		return &meta.FileEncodingError{Source: err}
 	}
 
-	// Collect ranges of existing text chunks to remove, tracking the COMM
-	// chunk end (Rust's find_text_chunks, bounded by the actual file length).
+	// A FORM can be followed by unrelated data, even another FORM.
+	declaredEnd := int64(binary.BigEndian.Uint32(hdr[4:])) + 8
+	if declaredEnd < 12 || declaredEnd > streamEnd {
+		return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
+	}
+	streamEnd = declaredEnd
 	type rng struct{ start, end int64 }
 	var ranges []rng
 	var commEnd int64
@@ -2159,6 +2172,13 @@ func aiffWriteTextChunks(file meta.FileLike, tag *AiffTextTag, writeOptions meta
 	if err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
+	newSize := streamEnd - 8 + int64(len(encoded))
+	for _, r := range ranges {
+		newSize -= r.end - r.start
+	}
+	if newSize > math.MaxUint32 {
+		return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
+	}
 	if len(ranges) == 0 {
 		// No existing text chunks: insert right after COMM (Rust)
 		if err := meta.Splice(file, uint64(commEnd), uint64(commEnd), encoded); err != nil {
@@ -2176,7 +2196,15 @@ func aiffWriteTextChunks(file meta.FileLike, tag *AiffTextTag, writeOptions meta
 			return &meta.FileEncodingError{Source: err}
 		}
 	}
-	return iffFixSize(file)
+	if _, err := file.Seek(4, io.SeekStart); err != nil {
+		return &meta.FileEncodingError{Source: err}
+	}
+	var sz [4]byte
+	binary.BigEndian.PutUint32(sz[:], uint32(newSize)) // #nosec G115 -- disjoint ranges within FORM, upper bound checked before splicing
+	if _, err := file.Write(sz[:]); err != nil {
+		return &meta.FileEncodingError{Source: err}
+	}
+	return nil
 }
 
 func aiffWriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOptions) error {
@@ -2195,24 +2223,6 @@ func aiffWriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOp
 // bytes (empty removes the chunk).
 func aiffWriteId3v2Chunk(file meta.FileLike, body []byte, writeOptions meta.WriteOptions) error {
 	return iffWriteId3v2Chunk(file, body, writeOptions, false, binary.BigEndian)
-}
-
-// iffFixSize updates the FORM chunk size to fileLen - 8 (big-endian).
-func iffFixSize(file meta.FileLike) error {
-	end, err := file.Seek(0, io.SeekEnd)
-	if err != nil {
-		return err
-	}
-	if end-8 > math.MaxUint32 {
-		return &meta.TooMuchDataError{}
-	}
-	if _, err := file.Seek(4, io.SeekStart); err != nil {
-		return err
-	}
-	var sz [4]byte
-	binary.BigEndian.PutUint32(sz[:], uint32(end-8)) // #nosec G115 -- end is the file length (>= 12 for the verified FORM header) and end-8 is guarded against MaxUint32 above
-	_, err = file.Write(sz[:])
-	return err
 }
 
 func init() {

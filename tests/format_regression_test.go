@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"strings"
 	"testing"
 
 	. "github.com/subframe7536/lofty-go"
@@ -108,5 +109,70 @@ func TestADTSChannelConfigurationSeven(t *testing.T) {
 	}
 	if f.Properties.Channels != 8 {
 		t.Fatalf("channels = %d", f.Properties.Channels)
+	}
+}
+
+func TestID3MarkerInsideAudioSurvivesSave(t *testing.T) {
+	for _, header := range [][]byte{{0xff, 0xfb, 0x90, 0x64}, {0xff, 0xf1, 0x50, 0x80, 12, 0x9f, 0xfc}} {
+		audio := make([]byte, 500)
+		copy(audio, header)
+		copy(audio[50:], "ID3\x04\x00\x00\x00\x00\x00\x00")
+		file := NewBytesFile(bytes.Clone(audio))
+		tag := NewTag(TagTypeID3v2)
+		tag.SetTitle("first")
+		if err := tag.SaveTo(file, NewWriteOptions()); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.HasSuffix(file.Bytes(), audio) {
+			t.Fatalf("lost audio for %x", header)
+		}
+	}
+}
+
+func TestPrimaryTagGrowThenShrink(t *testing.T) {
+	for _, name := range []string{
+		"full_test.aac", "untagged.aac", "full_test.aiff", "full_test.ape", "full_test.dff", "full_test.dsf",
+		"full_test.flac", "full_test.mp1", "full_test.mp2", "full_test.mp3", "full_test.ogg", "full_test.opus",
+		"full_test.spx", "full_test.wv", "m4a_codec_aac.m4a", "m4a_codec_alac.m4a", "mp4_codec_als.mp4",
+		"mp4_codec_flac.mp4", "mpc_sv5.mpc", "mpc_sv7.mpc", "mpc_sv8.mpc", "wav_format_pcm.wav",
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := readAsset(t, name)
+			file := NewBytesFile(bytes.Clone(raw))
+			f, err := ReadFrom(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			kind := f.FileType()
+			var prefix []byte
+			if kind == FileTypeMpc {
+				// These fixtures have a trailing APEv2 header after the audio.
+				i := bytes.Index(raw, []byte("APETAGEX"))
+				if i <= 0 {
+					t.Fatal("missing APEv2 header")
+				}
+				prefix = raw[:i]
+			}
+			for _, title := range []string{strings.Repeat("长", 5000), "short"} {
+				tag := f.PrimaryTagMutOrInsert()
+				tag.SetTitle(title)
+				if err := tag.SaveTo(file, NewWriteOptions()); err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.HasPrefix(file.Bytes(), prefix) {
+					t.Fatal("modified audio before the APEv2 tag")
+				}
+				f, err = ReadFrom(bytes.NewReader(file.Bytes()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if f.FileType() != kind || f.PrimaryTag() == nil {
+					t.Fatal("lost format or primary tag")
+				}
+				if got, ok := f.PrimaryTag().Title(); !ok || got != title {
+					t.Fatalf("title length %d, want %d", len(got), len(title))
+				}
+			}
+		})
 	}
 }

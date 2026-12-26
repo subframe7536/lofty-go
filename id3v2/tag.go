@@ -830,19 +830,7 @@ func (t *Id3v2Tag) SaveToVerified(vf *meta.VerifiedFile, writeOptions meta.Write
 	default:
 		return &meta.FileEncodingError{FileType: format, Source: &meta.UnsupportedTagError{}}
 	}
-	file := vf.File()
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return &meta.FileEncodingError{Source: err}
-	}
-	_, rangeEnd, found, err := FindId3v2(file, false, writeOptions.ParseOptions)
-	if err != nil {
-		return &meta.FileEncodingError{Source: err}
-	}
-	var end uint64
-	if found {
-		end = uint64(rangeEnd) // #nosec G115 -- rangeEnd is a non-negative file position where the existing tag ends
-	}
-	return meta.Splice(file, 0, end, encoded)
+	return replaceID3Prefix(vf.File(), encoded, writeOptions.ParseOptions)
 }
 
 // RemoveFrom removes an ID3v2 tag from a [meta.FileLike].
@@ -862,19 +850,46 @@ func WriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOption
 		return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 	}
 
-	// Find the existing tag range
+	return replaceID3Prefix(file, encoded, writeOptions.ParseOptions)
+}
+
+// Never treat an ID3 signature inside a frame as a replaceable file prefix.
+// Readers may search through arbitrary junk. A writer only skips zero padding.
+func replaceID3Prefix(file meta.FileLike, encoded []byte, opts meta.ParseOptions) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
-	_, rangeEnd, found, err := FindId3v2(file, false, writeOptions.ParseOptions)
+	var start int64
+	if opts.MaxJunkBytes > 0 {
+		offset, found, err := util.ChunkedScan(file, 0, int64(opts.MaxJunkBytes), func(b []byte) int {
+			for i, v := range b {
+				if v != 0 {
+					return i
+				}
+			}
+			return -1
+		})
+		if err != nil {
+			return &meta.FileEncodingError{Source: err}
+		}
+		if found {
+			start = offset
+		} else {
+			start = int64(opts.MaxJunkBytes)
+		}
+		if _, err := file.Seek(start, io.SeekStart); err != nil {
+			return &meta.FileEncodingError{Source: err}
+		}
+	}
+	opts.MaxJunkBytes = 0
+	_, end, found, err := FindId3v2(file, false, opts)
 	if err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
-	var start, end uint64
-	if found {
-		end = uint64(rangeEnd) // #nosec G115 -- rangeEnd is a non-negative file position where the existing tag ends
+	if !found {
+		end = 0
 	}
-	return meta.Splice(file, start, end, encoded)
+	return meta.Splice(file, 0, uint64(end), encoded) // #nosec G115 -- end is zero or a forward file position
 }
 
 // Id3v2FindResult describes an ID3v2 tag located by [LocateId3v2], mirroring
