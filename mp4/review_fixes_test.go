@@ -327,3 +327,44 @@ func TestMp4WriteLargeFile(t *testing.T) {
 		t.Fatal("file was not rewritten with the new tag")
 	}
 }
+
+func TestFragmentOffsetsFollowMetadataGrowth(t *testing.T) {
+	data := append(testBox("ftyp", []byte("isom")), testBox("moov")...)
+	for track := uint32(1); track <= 2; track++ {
+		payload := make([]byte, 16)
+		payload[3] = 1
+		binary.BigEndian.PutUint32(payload[4:], track)
+		binary.BigEndian.PutUint64(payload[8:], uint64(len(data)))
+		data = append(data, testBox("moof", testBox("traf", testBox("tfhd", payload)))...)
+	}
+	file := meta.NewBytesFile(data)
+	tag := &Ilst{}
+	tag.SetTitle("new title")
+	if err := mp4WriteIlstData(file, tag, meta.NewWriteOptions()); err != nil {
+		t.Fatal(err)
+	}
+	out := file.Bytes()
+	if len(out) <= len(data) {
+		t.Fatal("metadata did not grow")
+	}
+	start := len(out) - 80 // two 40-byte moof/traf/tfhd fragments
+	for track := uint32(1); track <= 2; track++ {
+		payload := out[start+24:]
+		if binary.BigEndian.Uint32(payload[4:]) != track || binary.BigEndian.Uint64(payload[8:]) != uint64(start) {
+			t.Fatalf("bad tfhd at %d: %x", start, payload[:16])
+		}
+		start += 40
+	}
+}
+
+func TestMp4aChannelConfigurationSeven(t *testing.T) {
+	// AAC LC, 44.1 kHz, 7.1 surround in AudioSpecificConfig.
+	esds := testBox("esds", make([]byte, 4), []byte{3, 22, 0, 1, 0, 4, 17, 0x40}, make([]byte, 12), []byte{5, 2, 0x12, 0x38})
+	var p Mp4Properties
+	if err := mp4aProperties(bytes.NewReader(esds), meta.ParsingModeStrict, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Channels.OrZero() != 8 {
+		t.Fatal(p.Channels)
+	}
+}

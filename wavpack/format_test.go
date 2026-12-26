@@ -46,49 +46,30 @@ func wvtChannelMask(f *WavPackFile) (uint32, bool) {
 	return uint32(m), ok
 }
 
-// Multichannel sub-block walk, cases traced by hand through the Rust
-// get_extended_meta_info (wavpack/properties.rs). Rust returns an error for all
-// three, which Strict propagates and BestAttempt turns into a `break` before the
-// initial/final block handling.
 func TestWvMultichannelSubBlockCursor(t *testing.T) {
-	cases := []struct {
-		name     string
+	for _, tc := range []struct {
+		flags    uint32
 		content  []byte
+		rate     uint32
 		channels uint16
 		mask     uint32
 	}{
-		// ID_MULTICHANNEL (size 2, mono mask 0x04), then nothing: Rust
-		// subtracts only the mask byte from size and skips past the block end.
-		{"0D 01 01 04", []byte{0x0D, 0x01, 0x01, 0x04}, 1, 0x04},
-		// odd-size element with a u16 mask, then an ID_DSD element whose
-		// multiplier Rust never reaches (it eats the element's pad-byte twice).
-		{"4D 02 04 FD 47 00 0E 01 12 F5 02 01 00", []byte{0x4D, 0x02, 0x04, 0xFD, 0x47, 0x00, 0x0E, 0x01, 0x12, 0xF5, 0x02, 0x01, 0x00}, 4, 18429},
-		// mono mask element, then an ID_DSD element Rust cannot reach.
-		{"0D 01 01 04 0E 01 03 00", []byte{0x0D, 0x01, 0x01, 0x04, 0x0E, 0x01, 0x03, 0x00}, 1, 0x04},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			data := wvtBlock(wvtDSDInitialFinal, 1000, 1000, c.content)
-			if _, err := wvtRead(t, data, meta.ParsingModeStrict); err == nil {
-				t.Fatal("strict: expected SizeMismatch-style error (Rust get_extended_meta_info)")
-			}
-			f, err := wvtRead(t, data, meta.ParsingModeBestAttempt)
-			if err != nil {
-				t.Fatalf("best-attempt: unexpected error %v", err)
-			}
-			if f.Properties.SampleRate != 48000 {
-				t.Errorf("sample rate = %d, want 48000 (DSD multiplier must not be applied)", f.Properties.SampleRate)
-			}
-			if f.Properties.Channels != c.channels {
-				t.Errorf("channels = %d, want %d", f.Properties.Channels, c.channels)
-			}
-			if m, ok := wvtChannelMask(f); !ok || m != c.mask {
-				t.Errorf("channel mask = %d (set=%v), want %d", m, ok, c.mask)
-			}
-			if f.Properties.Duration != 0 {
-				t.Errorf("duration = %v, want 0 (block loop breaks before the initial block)", f.Properties.Duration)
-			}
-		})
+		{10<<23 | wvFlagInitialBlock, []byte{0x0d, 1, 6, 0x3f}, 48000, 6, 0x3f},
+		{wvtDSDInitial, []byte{0x4d, 2, 4, 0xfd, 0x47, 0, 0x0e, 1, 3, 0}, 384000, 4, 18429},
+	} {
+		data := wvtBlock(tc.flags, 1000, 1000, tc.content)
+		if tc.flags == wvtDSDInitial {
+			data = append(data, wvtBlock(wvtDSDFinal, 1000, 1000, []byte{0x0e, 1, 3, 0})...)
+		} else {
+			data = append(data, wvtBlock(10<<23|wvFlagFinalBlock, 1000, 1000, nil)...)
+		}
+		f, err := wvtRead(t, data, meta.ParsingModeStrict)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mask, ok := wvtChannelMask(f); !ok || mask != tc.mask || f.Properties.SampleRate != tc.rate || f.Properties.Channels != tc.channels {
+			t.Fatalf("unexpected properties %+v", f.Properties)
+		}
 	}
 }
 
@@ -165,7 +146,7 @@ func TestWvNonStandardRateProperties(t *testing.T) {
 // to u8 only in `From<WavPackProperties> for FileProperties`.
 func TestWvChannelsAreU16(t *testing.T) {
 	// ID_MULTICHANNEL, 6-byte element: channel byte 44 + high nibble 1 (+1) =
-	// 301 channels with a 24-bit mask; two bytes of slack for Rust's skip.
+	// 301 channels with a 24-bit mask.
 	first := []byte{0x0D, 0x03, 0x2C, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00}
 	data := append(wvtBlock(wvtDSDInitial, 2000, 1000, first), wvtBlock(wvtDSDFinal, 2000, 1000, nil)...)
 	f, err := wvtRead(t, data, meta.ParsingModeBestAttempt)

@@ -648,16 +648,7 @@ func (f *MusepackFile) Conflicts() [][2]meta.TagType { return nil }
 
 // SaveFile implements AudioFile.
 func (f *MusepackFile) SaveFile(file meta.FileLike, wo meta.WriteOptions) error {
-	if t, ok := f.ID3v2.Get(); ok {
-		if err := t.SaveTo(file, wo); err != nil {
-			return err
-		}
-	}
-	if t, ok := f.ID3v1.Get(); ok {
-		if err := t.SaveTo(file, wo); err != nil {
-			return err
-		}
-	}
+	// Leave read-only ID3 tags in place, as TaggedFile.Save does.
 	if t, ok := f.Ape.Get(); ok {
 		return t.SaveTo(file, wo)
 	}

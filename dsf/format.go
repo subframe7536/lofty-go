@@ -317,8 +317,54 @@ func dsfWriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOpt
 	return dsfWriteId3v2Chunk(file, encoded)
 }
 
-// dsfWriteId3v2Chunk writes serialized ID3v2 bytes at the DSF metadata
-// pointer, mirroring Rust `chunk_file::write_to_dsf` (empty removes the tag).
+// validateDsfLayout checks the replacement range before changing the header or audio.
+func validateDsfLayout(file meta.FileLike, d dsdChunk, end uint64) error {
+	if d.totalFileSize != end || end < 92 {
+		return &meta.SizeMismatchError{}
+	}
+	if _, err := file.Seek(28, io.SeekStart); err != nil {
+		return err
+	}
+	format, err := readDsfChunk(file)
+	if err != nil {
+		return err
+	}
+	if string(format.id[:]) != "fmt " || format.size != 52 {
+		return &meta.SizeMismatchError{}
+	}
+	if _, err := file.Seek(80, io.SeekStart); err != nil {
+		return err
+	}
+	data, err := readDsfChunk(file)
+	if err != nil {
+		return err
+	}
+	if string(data.id[:]) != "data" || data.size > end-80 {
+		return &meta.SizeMismatchError{}
+	}
+	if d.metadataPtr == 0 {
+		return nil
+	}
+	if d.metadataPtr < 80+data.size || d.metadataPtr >= end {
+		return &meta.SizeMismatchError{}
+	}
+	if _, err := file.Seek(int64(d.metadataPtr), io.SeekStart); err != nil {
+		return err
+	}
+	header, err := id3v2.ParseId3v2HeaderRaw(file)
+	if err != nil {
+		return err
+	}
+	size := 10 + uint64(header.Size)
+	if header.Flags.Footer {
+		size += 10
+	}
+	if size > end-d.metadataPtr {
+		return &meta.SizeMismatchError{}
+	}
+	return nil
+}
+
 func dsfWriteId3v2Chunk(file meta.FileLike, encoded []byte) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return &meta.FileEncodingError{Source: err}
@@ -336,12 +382,12 @@ func dsfWriteId3v2Chunk(file meta.FileLike, encoded []byte) error {
 	if end < 0 {
 		return &meta.FileEncodingError{Source: errors.New("negative file length")}
 	}
+	if err := validateDsfLayout(file, dsd, uint64(end)); err != nil {
+		return &meta.FileEncodingError{FileType: meta.FileTypeDsf, Source: err}
+	}
 	encLen := uint64(len(encoded))
 	var newTotalFileSize, newMetadataPtr uint64
 	if metadataPtr > 0 {
-		if metadataPtr > totalFileSize {
-			return &meta.FileEncodingError{Source: errors.New("existing metadata ptr is invalid")}
-		}
 		if len(encoded) == 0 {
 			// Drop the pointer and shrink the size
 			newTotalFileSize = metadataPtr
@@ -367,10 +413,6 @@ func dsfWriteId3v2Chunk(file meta.FileLike, encoded []byte) error {
 	if newTotalFileSize > math.MaxInt64 {
 		return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
 	}
-	if newMetadataPtr > 0 && newMetadataPtr > uint64(end) {
-		return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
-	}
-
 	if _, err := file.Seek(12, io.SeekStart); err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}

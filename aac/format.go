@@ -333,8 +333,8 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 		p.Version = firstHeader.version
 		p.AudioObjectType = firstHeader.objectType
 		p.SampleRate = firstHeader.sampleRate
-		p.Channels = firstHeader.channels
-		p.ChannelMask = meta.ChannelMaskFromMp4Channels(p.Channels)
+		p.Channels = util.AACChannelCount(firstHeader.channels)
+		p.ChannelMask = meta.ChannelMaskFromMp4Channels(firstHeader.channels)
 		p.Copyrighted = firstHeader.copyright
 		p.Original = firstHeader.original
 		if avg > 0 {

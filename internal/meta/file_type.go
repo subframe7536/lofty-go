@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -325,6 +326,21 @@ func fileTypeFromBufferInner(buf []byte) (fileTypeGuessResult, bool) {
 	return fileTypeGuessResult{determined: false, maybeJunk: true}, true
 }
 
+// SV4–6 have no magic. Require a full fixed header, a plausible frame
+// count and the standard VBR, non-intensity-stereo, one-block layout.
+func legacyMusepack(buf []byte) bool {
+	if len(buf) < 32 {
+		return false
+	}
+	word := binary.LittleEndian.Uint32(buf)
+	version := (word >> 11) & 0x3ff
+	frames := binary.LittleEndian.Uint32(buf[4:])
+	if version == 4 {
+		frames >>= 16
+	}
+	return word>>22 == 0 && word&63 == 1 && version >= 4 && version <= 6 && frames != 0
+}
+
 func quickTypeGuess(buf []byte) (FileType, bool) {
 	switch buf[0] {
 	case 'M':
@@ -393,7 +409,7 @@ func quickTypeGuess(buf []byte) (FileType, bool) {
 	if len(buf) >= 8 && string(buf[4:8]) == "ftyp" {
 		return FileTypeMp4, true
 	}
-	if (len(buf) >= 4 && string(buf[:4]) == "MPCK") || (len(buf) >= 3 && string(buf[:3]) == "MP+") {
+	if (len(buf) >= 4 && string(buf[:4]) == "MPCK") || (len(buf) >= 3 && string(buf[:3]) == "MP+") || legacyMusepack(buf) {
 		return FileTypeMpc, true
 	}
 	return FileType{}, false

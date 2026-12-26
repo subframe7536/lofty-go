@@ -64,6 +64,7 @@ func main() {
 	// packages (registries, small helpers) and must not become public API of
 	// the root `lofty` package.
 	skip := map[string]bool{
+		"AACChannelCount":           true,
 		"init":                      true,
 		"Itoa":                      true,
 		"Atoi":                      true,

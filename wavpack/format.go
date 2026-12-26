@@ -254,8 +254,9 @@ func wvReadProperties(reader io.ReadSeeker, streamLen, fileLen uint64, mode meta
 		rateIdx := (flags >> 23) & 0xF
 		p.SampleRate = wvSampleRates[rateIdx]
 
-		// Non-standard rates and DSD audio store the real rate in metadata blocks
-		if rateIdx == 15 || flags&wvFlagDSD != 0 {
+		// Multichannel streams also carry their layout in the first block.
+		multi := flags&wvFlagInitialBlock != 0 && flags&wvFlagFinalBlock == 0
+		if rateIdx == 15 || flags&wvFlagDSD != 0 || multi {
 			contents, err := util.TryByteSlice(int(blockSize) - 24)
 			if err != nil {
 				return err
@@ -296,7 +297,7 @@ func wvReadProperties(reader io.ReadSeeker, streamLen, fileLen uint64, mode meta
 			p.BitDepth = uint8(bitDepth)
 			p.Version = version
 			p.IsLossless = flags&wvFlagHybridCompression == 0
-			if flags&wvFlagFinalBlock != 0 {
+			if flags&wvFlagFinalBlock != 0 && p.Channels == 0 {
 				if flags&wvFlagMono != 0 {
 					p.Channels = 1
 					p.ChannelMask = meta.Some(meta.ChannelMaskMono)
@@ -387,13 +388,12 @@ func wvExtendedMetaInfo(content []byte, p *WavPackProperties, mode meta.ParsingM
 			if size <= 1 {
 				return &WavPackParseError{Message: "unable to extract channel information"}
 			}
-			// Rust keys off s = size - 2 (block size minus id and channel
-			// bytes); the mask layout depends on s.
-			channels := uint16(content[pos])
+			// Consume the channel count before decoding the mask.
+channels := uint16(content[pos])
 			pos++
+			size--
 			var mask uint32
-			s := size - 2
-			switch s {
+			switch size - 1 {
 			case 0:
 				mask = uint32(content[pos])
 				pos++

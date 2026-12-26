@@ -134,7 +134,7 @@ func (p *Probe) guessInner(maxJunkBytes int) (Option[FileType], error) {
 		if err != nil {
 			return None[FileType](), err
 		}
-		var ident [4]byte
+		var ident [32]byte
 		n, err := io.ReadFull(p.inner, ident[:])
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			return None[FileType](), err
@@ -148,9 +148,9 @@ func (p *Probe) guessInner(maxJunkBytes int) (Option[FileType], error) {
 		switch {
 		case bytes.HasPrefix(identN, []byte("MAC")):
 			result = Some(FileTypeApe)
-		case string(identN) == "fLaC":
+		case bytes.HasPrefix(identN, []byte("fLaC")):
 			result = Some(FileTypeFlac)
-		case string(identN) == "MPCK" || bytes.HasPrefix(identN, []byte("MP+")):
+		case bytes.HasPrefix(identN, []byte("MPCK")), bytes.HasPrefix(identN, []byte("MP+")), legacyMusepack(identN):
 			result = Some(FileTypeMpc)
 		default:
 			result, err = p.checkMpegOrAac(maxJunkBytes)

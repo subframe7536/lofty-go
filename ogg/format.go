@@ -864,15 +864,17 @@ func oggWriteVorbisCommentsImpl(file meta.FileLike, ft meta.FileType, writeOptio
 		seq++
 	}
 	// Replay the remaining pages verbatim, renumbering + regen CRC
-	restSeeker := io.NewSectionReader(bytes.NewReader(rest), 0, int64(len(rest)))
-	for {
+	restSeeker := bytes.NewReader(rest)
+	for restSeeker.Len() > 0 {
 		page, err := readOggPage(restSeeker)
 		if err != nil {
-			break
+			return &meta.FileEncodingError{Source: &OggParseError{Source: err}}
 		}
-		page.sequence = seq
+		if page.serial == serial {
+			page.sequence = seq
+			seq++
+		}
 		out.Write(oggSerializePage(page))
-		seq++
 	}
 
 	end, err := file.Seek(0, io.SeekEnd)

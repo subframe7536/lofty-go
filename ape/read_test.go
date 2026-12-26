@@ -345,7 +345,7 @@ func TestEncodeApeTagTooMuchData(t *testing.T) {
 
 // Rust never retains items that are read-only on disk, and writes the tag's
 // own read-only items (and the tag-level flag) as given.
-func TestApeWriteToDoesNotRetainDiskReadOnly(t *testing.T) {
+func TestApeWriteToRetainsDiskReadOnly(t *testing.T) {
 	existing := NewApeTag()
 	keep := mustApeItem(t, "Keep", meta.ItemValueText("on disk"))
 	keep.ReadOnly = true
@@ -375,8 +375,8 @@ func TestApeWriteToDoesNotRetainDiskReadOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("expected an APE tag after the write")
 	}
-	if _, ok := tag.Item("Keep"); ok {
-		t.Fatal("on-disk read-only item was retained")
+	if item, ok := tag.Item("Keep"); !ok || !item.ReadOnly {
+		t.Fatal("lost protected item")
 	}
 	if got, _ := tag.Title(); got != "Hello" {
 		t.Fatalf("title = %q", got)
@@ -385,11 +385,19 @@ func TestApeWriteToDoesNotRetainDiskReadOnly(t *testing.T) {
 	if !ok || !item.ReadOnly {
 		t.Fatalf("Locked = %+v (found=%v), want a read-only item", item, ok)
 	}
-	if tag.Len() != 2 {
-		t.Fatalf("items = %d, want 2", tag.Len())
+	if tag.Len() != 3 {
+		t.Fatalf("items = %d, want 3", tag.Len())
 	}
 	if out[len(out)-32+20]&1 != 1 {
 		t.Fatal("tag-level read-only flag missing from the footer")
+	}
+	opts := meta.NewWriteOptions()
+	opts.RespectReadOnly = false
+	if err := ApeWriteTo(file, NewApeTag(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(file.Bytes(), apeTestMac(3990, 2, 10, 100)) {
+		t.Fatal("explicit override failed")
 	}
 }
 
@@ -428,5 +436,37 @@ func TestApeWriteRejectsMalformedExistingTag(t *testing.T) {
 				t.Fatal("ApeWriteTo modified the file on failure")
 			}
 		})
+	}
+}
+
+func TestApeProtectedTagOverridesConflictingTitle(t *testing.T) {
+	existing := NewApeTag()
+	existing.ReadOnly = true
+	existing.SetTitle("protected")
+	raw, err := encodeApeTag(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := meta.NewBytesFile(append(apeTestMac(3990, 2, 10, 100), raw...))
+	next := NewApeTag()
+	next.SetTitle("replacement")
+	opts := meta.NewWriteOptions()
+	opts.ParseOptions.ReadTags = false
+	if err := ApeWriteTo(file, next, opts); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := ApeFileReadFrom(bytes.NewReader(file.Bytes()), meta.NewParseOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, ok := saved.Ape.Get()
+	if !ok || !tag.ReadOnly {
+		t.Fatal("lost tag protection")
+	}
+	if title, _ := tag.Title(); title != "protected" {
+		t.Fatal(title)
+	}
+	if title, _ := next.Title(); title != "replacement" {
+		t.Fatal("mutated input")
 	}
 }

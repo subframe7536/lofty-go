@@ -229,8 +229,7 @@ most debugging:
   (also returns the replaced picture).
 - **ID3v1 detection:** streams of 128..130 bytes are treated as ID3v1
   (`internal/tagpos/tagpos.go`).
-- **APE:** `WriteOptions.RespectReadOnly` has no effect on APE writes (Rust
-  keeps the existing tag's read-only items when it is set, the default).
+- **APE:** `RespectReadOnly` retains protected items and honors the tag-level flag.
 - **AAC:** a leading ID3v2 tag is skipped when `ReadTags` is false (Rust relies
   on the ADTS sync search to step over it). MPEG skips it in both, but Go
   skips only the content after the extended header, see `ContentSize` above.

@@ -142,15 +142,14 @@ func TestAuditMp4IlstLocatorIgnored(t *testing.T) {
 }
 
 func TestAuditFlacReadOnlyId3v2Rejected(t *testing.T) {
-	f := &FlacFile{}
 	v2 := id3v2.NewId3v2Tag()
 	v2.SetTitle("Nope")
-	f.ID3v2 = Some(v2)
+
 	bf := NewBytesFile([]byte("fLaC"))
-	err := f.SaveFile(bf, NewWriteOptions())
+	err := v2.SaveTo(bf, NewWriteOptions())
 	var unsupported *UnsupportedTagError
 	if !errors.As(err, &unsupported) {
-		t.Fatalf("FlacFile.SaveFile with non-empty ID3v2 err = %v, want UnsupportedTagError", err)
+		t.Fatalf("SaveTo with non-empty ID3v2 err = %v, want UnsupportedTagError", err)
 	}
 }
 

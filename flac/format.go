@@ -371,11 +371,7 @@ func (f *FlacFile) Conflicts() [][2]meta.TagType { return nil }
 
 // SaveFile writes tags to an open file.
 func (f *FlacFile) SaveFile(file meta.FileLike, writeOptions meta.WriteOptions) error {
-	if t, ok := f.ID3v2.Get(); ok {
-		if err := t.SaveTo(file, writeOptions); err != nil {
-			return err
-		}
-	}
+	// Leave read-only ID3 tags in place, as TaggedFile.Save does.
 	vc, ok := f.VorbisComments.Get()
 	if !ok && len(f.pictures) == 0 {
 		// Rust's write_to still verifies the file before returning Ok(()).

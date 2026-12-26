@@ -765,6 +765,7 @@ func ApeTagFromTag(input *meta.Tag) *ApeTag {
 // ReadApeTagWithHeader reads an APE tag after the preamble+header was consumed.
 func ReadApeTagWithHeader(reader io.ReadSeeker, header *ApeHeader, parseOptions meta.ParseOptions) (*ApeTag, error) {
 	tag := NewApeTag()
+	tag.ReadOnly = header.Flags&1 != 0
 	remainingSize := header.Size
 	// consume subtracts the real size of a piece of the item from the
 	// remaining tag size (deliberate deviation from Rust, which subtracts only
@@ -932,6 +933,25 @@ func ApeWriteTo(file meta.FileLike, tag *ApeTag, writeOptions meta.WriteOptions)
 		writePosition int64
 	}
 
+	opts := writeOptions.ParseOptions
+	if writeOptions.RespectReadOnly {
+		opts.ReadTags = true
+		opts.ReadCoverArt = true
+	}
+	var protected []*ApeItem
+	var protectedTag bool
+	retain := func(existing *ApeTag) {
+		if !writeOptions.RespectReadOnly || existing == nil {
+			return
+		}
+		protectedTag = protectedTag || existing.ReadOnly
+		for _, item := range existing.items {
+			if existing.ReadOnly || item.ReadOnly {
+				protected = append(protected, item)
+			}
+		}
+	}
+
 	findExistingApeTags := func() (*apeTags, error) {
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return nil, err
@@ -951,11 +971,12 @@ func ApeWriteTo(file meta.FileLike, tag *ApeTag, writeOptions meta.WriteOptions)
 		}
 		// An APE tag at the start is against the spec; it is removed and
 		// rewritten at the end.
-		_, header, err := ReadApeTag(file, false, writeOptions.ParseOptions)
+		leading, header, err := ReadApeTag(file, false, opts)
 		if err != nil {
 			return nil, err
 		}
 		if header != nil {
+			retain(leading)
 			tags.header = [2]int64{start, start + int64(header.Size)}
 			tags.headerFound = true
 		} else {
@@ -998,11 +1019,12 @@ func ApeWriteTo(file meta.FileLike, tag *ApeTag, writeOptions meta.WriteOptions)
 		if err != nil {
 			return nil, err
 		}
-		_, header, err = ReadApeTag(file, true, writeOptions.ParseOptions)
+		trailing, header, err := ReadApeTag(file, true, opts)
 		if err != nil {
 			return nil, err
 		}
 		if header != nil {
+			retain(trailing)
 			// The tag region ends at start+32 and spans header.Size total
 			// (header.Size includes a 32-byte header when CONTAINS_HEADER).
 			if int64(header.Size) > start+32 {
@@ -1023,8 +1045,14 @@ func ApeWriteTo(file meta.FileLike, tag *ApeTag, writeOptions meta.WriteOptions)
 		return &meta.FileEncodingError{Source: &meta.TagParseError{TagType: meta.TagTypeApe, HasTagType: true, Source: err}}
 	}
 
-	// Rust `create_ape_tag` writes the tag's items in order with their own
-	// read-only flags; items read-only on disk are never retained.
+	// Protected keys override replacements without mutating the caller.
+	if protectedTag || len(protected) > 0 {
+		tag = tag.clone()
+		tag.ReadOnly = tag.ReadOnly || protectedTag
+		for _, item := range protected {
+			tag.insert(item)
+		}
+	}
 	encoded, err := encodeApeTag(tag)
 	if err != nil {
 		return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeApe, HasTagType: true, Source: err}}
@@ -1315,11 +1343,7 @@ func (f *ApeFile) SaveFile(file meta.FileLike, writeOptions meta.WriteOptions) e
 			return err
 		}
 	}
-	if t, ok := f.ID3v2.Get(); ok {
-		if err := t.SaveTo(file, writeOptions); err != nil {
-			return err
-		}
-	}
+	// Leave read-only ID3 tags in place, as TaggedFile.Save does.
 	if t, ok := f.Ape.Get(); ok {
 		return t.SaveTo(file, writeOptions)
 	}

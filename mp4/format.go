@@ -967,7 +967,7 @@ func mp4aProperties(r *bytes.Reader, mode meta.ParsingMode, p *Mp4Properties) er
 			}
 		}
 		if channelConf > 0 {
-			p.Channels = meta.Some(channelConf)
+			p.Channels = meta.Some(util.AACChannelCount(channelConf))
 		}
 		if objectType == 36 {
 			var ident [5]byte
@@ -1218,20 +1218,18 @@ func mp4UpdateBoxSize(file meta.FileLike, box *mp4BoxHeader, delta int64) error 
 	return err
 }
 
-// mp4OffsetUpdateContainers are the container atoms Rust treats as important
-// when adjusting chunk offsets after a size shift (write.rs
-// `IMPORTANT_CONTAINERS`): only atoms nested inside these are found.
+// Offset tables live in movie tracks and fragment track boxes.
 var mp4OffsetUpdateContainers = map[string]bool{
-	"moov": true, "udta": true, "moof": true, "trak": true,
+	"moov": true, "udta": true, "moof": true, "traf": true, "trak": true,
 	"mdia": true, "minf": true, "stbl": true,
 }
 
 // mp4UpdateChunkOffsets shifts every `stco`/`co64` chunk offset inside `moov`
-// and every `moof` `tfhd` base data offset at or beyond shiftPos by delta —
-// Rust's `AtomWriterCompanion::update_offsets`. The file is walked post-edit,
+// and every explicit fragment base data offset at or beyond shiftPos by delta.
+// The file is walked post-edit,
 // so box positions already reflect the shift; only the stored offsets are
 // adjusted.
-func mp4UpdateChunkOffsets(file meta.FileLike, moov, moof *mp4BoxHeader, shiftPos, delta int64) error {
+func mp4UpdateChunkOffsets(file meta.FileLike, moov *mp4BoxHeader, fragments []*mp4BoxHeader, shiftPos, delta int64) error {
 	if delta == 0 {
 		return nil
 	}
@@ -1242,7 +1240,7 @@ func mp4UpdateChunkOffsets(file meta.FileLike, moov, moof *mp4BoxHeader, shiftPo
 			return &meta.FileEncodingError{Source: err}
 		}
 	}
-	if moof != nil {
+	for _, moof := range fragments {
 		// moof is top-level — its position may have shifted with the edit
 		moofStart := moof.pos
 		if moofStart >= shiftPos {
@@ -1363,25 +1361,25 @@ func mp4ShiftCo64(file meta.FileLike, h *mp4BoxHeader, shiftPos, delta int64) er
 }
 
 // mp4ShiftTfhd updates a tfhd atom's base data offset when present.
-// Rust reads the u64 immediately after the 3 flag bytes (payload offset 4),
-// which overlaps track_ID — mirrored verbatim. (`traf` is not an important
-// container, so only a direct moof.tfhd child would ever be found.)
 func mp4ShiftTfhd(file meta.FileLike, h *mp4BoxHeader, shiftPos, delta int64) error {
-	// version (1) + flags (3) — flag bit 0x1 signals a base_data_offset u64
-	if h.size < 12 {
-		return nil
+	// FullBox version/flags and track_ID precede the optional offset.
+	if h.size < 8 {
+		return &meta.SizeMismatchError{}
 	}
-	var b [4]byte
+	var b [8]byte
 	if _, err := file.Seek(h.pos, io.SeekStart); err != nil {
 		return err
 	}
 	if _, err := io.ReadFull(file, b[:]); err != nil {
 		return err
 	}
-	if b[3]&0b1 == 0 {
+	if b[3]&1 == 0 {
 		return nil
 	}
-	entryPos := h.pos + 4
+	if h.size < 16 {
+		return &meta.SizeMismatchError{}
+	}
+	entryPos := h.pos + 8
 	var ob [8]byte
 	if _, err := io.ReadFull(file, ob[:]); err != nil {
 		return err
@@ -1664,7 +1662,8 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 	}
 
 	// Find moov (+ moof for tfhd offset updates), then ilst via udta/meta
-	var moov, moof *mp4BoxHeader
+	var moov *mp4BoxHeader
+	var fragments []*mp4BoxHeader
 	for {
 		pos, _ := file.Seek(0, io.SeekCurrent)
 		if pos >= streamEnd {
@@ -1677,16 +1676,14 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 		if h == nil {
 			break
 		}
-		// Rust's `find_atom` (and the moof lookup) take the first match.
+		// The first movie can be followed by multiple fragments.
 		switch string(h.name[:]) {
 		case "moov":
 			if moov == nil {
 				moov = h
 			}
 		case "moof":
-			if moof == nil {
-				moof = h
-			}
+			fragments = append(fragments, h)
 		}
 		if err := mp4SkipBox(file, h); err != nil {
 			return &meta.FileEncodingError{Source: err}
@@ -1766,7 +1763,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 		if err := mp4UpdateBoxSize(file, moov, int64(out.Len())); err != nil {
 			return &meta.FileEncodingError{Source: err}
 		}
-		return mp4UpdateChunkOffsets(file, moov, moof, insertPos, int64(out.Len()))
+		return mp4UpdateChunkOffsets(file, moov, fragments, insertPos, int64(out.Len()))
 	}
 
 	// udta exists: find meta inside it
@@ -1905,7 +1902,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 				}
 			}
 		}
-		return mp4UpdateChunkOffsets(file, moov, moof, rangeStart, delta)
+		return mp4UpdateChunkOffsets(file, moov, fragments, rangeStart, delta)
 	}
 	if len(ilstData) == 0 {
 		return nil
@@ -1922,7 +1919,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 				return &meta.FileEncodingError{Source: err}
 			}
 		}
-		return mp4UpdateChunkOffsets(file, moov, moof, insertPos, delta)
+		return mp4UpdateChunkOffsets(file, moov, fragments, insertPos, delta)
 	}
 	// udta exists without meta: create meta/ilst inside it
 	var metaOut bytes.Buffer
@@ -1949,7 +1946,7 @@ func mp4WriteIlstDataInner(file meta.FileLike, ilst *Ilst, writeOptions meta.Wri
 			return &meta.FileEncodingError{Source: err}
 		}
 	}
-	return mp4UpdateChunkOffsets(file, moov, moof, insertPos, delta)
+	return mp4UpdateChunkOffsets(file, moov, fragments, insertPos, delta)
 }
 
 // EncodeMp4Ilst encodes a generic tag as an ilst atom (includes the box header).
