@@ -500,16 +500,35 @@ func TestAiffWriteId3ReplaceMovesChunkToEnd(t *testing.T) {
 func TestAiffTextRespectsFormBoundary(t *testing.T) {
 	trailer := formChunk("NAME", []byte("outside!"), false)
 	audio := formChunk("SSND", make([]byte, 16), false)
-	raw := aiffWith("AIFF", formChunk("COMM", make([]byte, 18), false), audio)
-	file := meta.NewBytesFile(append(raw, trailer...))
-	tag := &AiffTextTag{}
-	tag.SetTitle("inside")
-	if err := aiffWriteTextChunks(file, tag, meta.NewWriteOptions()); err != nil {
-		t.Fatal(err)
-	}
-	out := file.Bytes()
-	if !bytes.HasSuffix(out, append(audio, trailer...)) || int(binary.BigEndian.Uint32(out[4:]))+8 != len(out)-len(trailer) {
-		t.Fatal("modified data beyond FORM")
+	for _, kind := range []string{"AIFF", "AIFC"} {
+		t.Run(kind, func(t *testing.T) {
+			comm := aiffComm(8, f80Rate8000)
+			if kind == "AIFC" {
+				comm = append(comm, "NONE\x00\x00"...)
+			}
+			raw := aiffWith(kind, formChunk("COMM", comm, false), audio)
+			file := meta.NewBytesFile(append(raw, trailer...))
+			tag := &AiffTextTag{}
+			tag.SetTitle("inside")
+			if err := aiffWriteTextChunks(file, tag, meta.NewWriteOptions()); err != nil {
+				t.Fatal(err)
+			}
+			out := file.Bytes()
+			if !bytes.HasSuffix(out, append(audio, trailer...)) || int(binary.BigEndian.Uint32(out[4:]))+8 != len(out)-len(trailer) {
+				t.Fatal("modified data beyond FORM")
+			}
+			saved, err := AiffFileReadFrom(bytes.NewReader(out), tagOnlyOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, ok := saved.TextChunks.Get()
+			if !ok {
+				t.Fatal("missing text chunks")
+			}
+			if title, _ := text.Title(); title != "inside" {
+				t.Fatalf("unexpected title %q", title)
+			}
+		})
 	}
 }
 
