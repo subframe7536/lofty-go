@@ -1102,7 +1102,7 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 	if err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
-	if streamEnd < int64(declaredSize)+8 {
+	if declaredSize < 4 || streamEnd < int64(declaredSize)+8 {
 		return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
 	}
 	if _, err := file.Seek(12, io.SeekStart); err != nil {
@@ -1113,36 +1113,19 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 	// bounds like Rust's `find_info_list`.
 	scanBound := int64(declaredSize) + 8
 	remaining := int64(declaredSize) - 4
-	var listStart, listEnd int64
+	var lists []iffRange
 	for remaining >= 8 {
-		var ch [8]byte
-		pos, err := file.Seek(0, io.SeekCurrent)
+		pos := scanBound - remaining
+		fcc, size, ok, err := iffReadChunkHeader(file, binary.LittleEndian, remaining, writeOptions.ParseOptions.ParsingMode)
 		if err != nil {
 			return &meta.FileEncodingError{Source: err}
 		}
-		if pos >= scanBound {
+		if !ok {
 			break
 		}
-		if _, err := io.ReadFull(file, ch[:]); err != nil {
-			return &meta.FileEncodingError{Source: &IffParseError{Source: err}}
-		}
-		var fcc [4]byte
-		copy(fcc[:], ch[:4])
-		if !validFourCC(fcc) {
-			if writeOptions.ParseOptions.ParsingMode == meta.ParsingModeStrict {
-				return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
-			}
-			break
-		}
-		size := binary.LittleEndian.Uint32(ch[4:])
 		remaining -= 8
-		if int64(size) > remaining {
-			if writeOptions.ParseOptions.ParsingMode == meta.ParsingModeStrict {
-				return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
-			}
-			break
-		}
-		if bytes.Equal(ch[:4], listPreamble) {
+		isInfo := false
+		if bytes.Equal(fcc[:], listPreamble) {
 			if size < 4 {
 				return &meta.FileEncodingError{Source: &IffParseError{Source: io.ErrUnexpectedEOF}}
 			}
@@ -1150,23 +1133,17 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 			if _, err := io.ReadFull(file, sub[:]); err != nil {
 				return &meta.FileEncodingError{Source: &IffParseError{Source: err}}
 			}
-			if bytes.Equal(sub[:], infoPreamble) {
-				listStart = pos
-				listEnd = pos + 8 + int64(size)
-				if _, err := file.Seek(listEnd, io.SeekStart); err != nil {
-					return &meta.FileEncodingError{Source: err}
-				}
-				listEnd += int64(iffCorrectPosition(file, size, scanBound))
-				break
-			}
+			isInfo = bytes.Equal(sub[:], infoPreamble)
 		}
 		if _, err := file.Seek(pos+8+int64(size), io.SeekStart); err != nil {
-			break
+			return &meta.FileEncodingError{Source: err}
 		}
 		// iffCorrectPosition peeks at the pad byte like Rust's Chunks::skip
 		remaining -= int64(size) + int64(iffCorrectPosition(file, size, scanBound))
+		if isInfo {
+			lists = append(lists, iffRange{uint64(pos), uint64(scanBound - remaining)})
+		}
 	}
-
 	// Encode the INFO list
 	var encoded []byte
 	if !tag.IsEmpty() {
@@ -1175,7 +1152,12 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 		}
 	}
 
-	if err := wavInsertChunk(file, listStart, listEnd, encoded); err != nil {
+	// Replace at the first list or insert before an unreadable tail.
+	at := uint64(scanBound - remaining)
+	if len(lists) > 0 {
+		at = lists[0].start
+	}
+	if err := iffReplaceChunks(file, lists, at, encoded, uint64(declaredSize), binary.LittleEndian, false); err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
 	return nil
@@ -1229,63 +1211,72 @@ func (t *RiffInfoTag) DumpTo(writer io.Writer, writeOptions meta.WriteOptions) e
 	return err
 }
 
-// wavInsertChunk splices an encoded chunk into the file inside the RIFF
-// bounds and adjusts the RIFF size by the byte delta. When
-// `chunkStart <= 0` the chunk is inserted at the end of the RIFF (before any
-// trailing non-RIFF data).
-func wavInsertChunk(file meta.FileLike, chunkStart, chunkEnd int64, encoded []byte) error {
-	sizePos, err := file.Seek(4, io.SeekStart)
-	if err != nil {
-		return err
-	}
-	_ = sizePos
-	var sz [4]byte
-	if _, err := io.ReadFull(file, sz[:]); err != nil {
-		return err
-	}
-	riffSize := int64(binary.LittleEndian.Uint32(sz[:]))
+type iffRange struct{ start, end uint64 }
 
-	var delta int64
-	if chunkStart > 0 {
-		delta = int64(len(encoded)) - (chunkEnd - chunkStart)
-	} else if len(encoded) > 0 {
-		delta = int64(len(encoded))
+// Readers merge all matching chunks. Replace them with one chunk so stale
+// values cannot reappear on a later read. Ranges are ordered, disjoint and
+// bounded by the declared parent. Insert at the first range or after all of them.
+func iffReplaceChunks(file meta.FileLike, ranges []iffRange, at uint64, encoded []byte, parentSize uint64, order iffByteOrder, wide bool) error {
+	if len(ranges) == 0 && len(encoded) == 0 {
+		return nil
 	}
-	// Rust errors TooMuchDataError when the new stream length exceeds u32::MAX;
-	// check before mutating the file.
-	if riffSize+delta > math.MaxUint32 {
+	updated := parentSize
+	for _, r := range ranges {
+		updated -= r.end - r.start
+	}
+	if uint64(len(encoded)) > math.MaxInt64-updated {
 		return &meta.TooMuchDataError{}
 	}
-	if chunkStart > 0 {
-		if err := meta.Splice(file, uint64(chunkStart), uint64(chunkEnd), encoded); err != nil { // #nosec G115 -- chunkStart/chunkEnd are non-negative file positions; this branch is guarded by `chunkStart > 0`
+	updated += uint64(len(encoded))
+	if !wide && updated > math.MaxUint32 {
+		return &meta.TooMuchDataError{}
+	}
+	// Work backwards so each splice leaves earlier offsets valid.
+	end := at
+	if len(ranges) > 0 && at == ranges[0].start {
+		end = ranges[0].end
+		ranges = ranges[1:]
+	} else if n := len(ranges); n > 0 && at == ranges[n-1].end {
+		at = ranges[n-1].start
+		ranges = ranges[:n-1]
+	}
+	for i := len(ranges) - 1; i >= 0; i-- {
+		r := ranges[i]
+		if err := meta.Splice(file, r.start, r.end, nil); err != nil {
 			return err
 		}
-	} else if len(encoded) > 0 {
-		insertAt := 8 + riffSize
-		if err := meta.Splice(file, uint64(insertAt), uint64(insertAt), encoded); err != nil {
+		if r.end <= at {
+			at -= r.end - r.start
+			end -= r.end - r.start
+		}
+	}
+	if at != end || len(encoded) > 0 {
+		if err := meta.Splice(file, at, end, encoded); err != nil {
 			return err
 		}
 	}
-	if delta == 0 {
+	if updated == parentSize {
 		return nil
 	}
 	if _, err := file.Seek(4, io.SeekStart); err != nil {
 		return err
 	}
-	binary.LittleEndian.PutUint32(sz[:], uint32(riffSize+delta)) // #nosec G115 -- guarded against MaxUint32 above; non-negative because the replaced chunk range lies within the RIFF stream
-	_, err = file.Write(sz[:])
+	var size [8]byte
+	if wide {
+		order.PutUint64(size[:], updated)
+		_, err := file.Write(size[:])
+		return err
+	}
+	order.PutUint32(size[:4], uint32(updated))
+	_, err := file.Write(size[:4])
 	return err
 }
 
 // wavWriteId3v2 replaces or adds an "ID3 "/id3 chunk.
 func wavWriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOptions) error {
-	var body []byte
-	if !tag.IsEmpty() {
-		var err error
-		body, err = id3v2.Id3v2Serialize(tag, writeOptions)
-		if err != nil {
-			return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
-		}
+	body, err := id3v2.Id3v2Serialize(tag, writeOptions)
+	if err != nil {
+		return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 	}
 	return wavWriteId3v2Chunk(file, body, writeOptions)
 }
@@ -1343,71 +1334,19 @@ func iffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 		return &meta.FileEncodingError{Source: err}
 	}
 
-	setStreamSize := func(streamLength int64) error {
-		if streamLength-8 > math.MaxUint32 {
-			return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
-		}
-		if _, err := file.Seek(4, io.SeekStart); err != nil {
-			return &meta.FileEncodingError{Source: err}
-		}
-		var sz [4]byte
-		order.PutUint32(sz[:], uint32(streamLength-8)) // #nosec G115 -- guarded against MaxUint32 above; stream lengths include the 8-byte chunk header by construction, so the value is non-negative
-		if _, err := file.Write(sz[:]); err != nil {
-			return &meta.FileEncodingError{Source: err}
-		}
-		return nil
-	}
-
 	if tagChunkSize > math.MaxUint32 {
 		return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
 	}
-
-	if ctx.found {
-		existingLen := ctx.end - ctx.start
-
-		// We can just overwrite tags at the end of the file
-		if ctx.end == ctx.streamLength && fileLen == ctx.streamLength {
-			updated := ctx.streamLength
-			if len(tag) == 0 {
-				updated -= existingLen
-				if updated-8 > math.MaxUint32 {
-					return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
-				}
-				if err := file.Truncate(ctx.start); err != nil {
-					return &meta.FileEncodingError{Source: err}
-				}
-			} else {
-				if existingLen > tagChunkSize {
-					updated -= existingLen - tagChunkSize
-				} else {
-					updated += tagChunkSize - existingLen
-				}
-				if updated-8 > math.MaxUint32 {
-					return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
-				}
-				if _, err := file.Seek(ctx.start, io.SeekStart); err != nil {
-					return &meta.FileEncodingError{Source: err}
-				}
-				if _, err := file.Write(iffEncodeId3v2Chunk(tag, order, writeOptions)); err != nil {
-					return &meta.FileEncodingError{Source: err}
-				}
-				if existingLen > tagChunkSize {
-					remainder := existingLen - tagChunkSize
-					if err := file.Truncate(ctx.end - remainder); err != nil {
-						return &meta.FileEncodingError{Source: err}
-					}
-				}
-			}
-			return setStreamSize(updated)
-		}
-
+	if len(ctx.ranges) == 1 && ctx.ranges[0].end != uint64(fileLen) {
+		r := ctx.ranges[0]
+		existingLen := int64(r.end - r.start)
 		// WAV has a `JUNK` chunk we can use to avoid rewriting the whole
 		// file. AIFF has no equivalent, so it always rewrites.
 		if isWav && writeOptions.PreferredPadding > 0 {
 			if len(tag) == 0 {
 				// No need to overwrite the tag: a JUNK FourCC turns it into
 				// filler.
-				if _, err := file.Seek(ctx.start, io.SeekStart); err != nil {
+				if _, err := file.Seek(int64(r.start), io.SeekStart); err != nil {
 					return &meta.FileEncodingError{Source: err}
 				}
 				if _, err := file.Write(junkChunkName); err != nil {
@@ -1419,7 +1358,7 @@ func iffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 			// A JUNK chunk needs at least a chunk header's worth of room
 			if existingLen-8 >= tagChunkSize {
 				remainder := existingLen - tagChunkSize
-				if _, err := file.Seek(ctx.start, io.SeekStart); err != nil {
+				if _, err := file.Seek(int64(r.start), io.SeekStart); err != nil {
 					return &meta.FileEncodingError{Source: err}
 				}
 				out := iffEncodeId3v2Chunk(tag, order, writeOptions)
@@ -1431,39 +1370,21 @@ func iffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 				return nil
 			}
 		}
-		// Existing tag too small to overwrite: rewrite
-	} else if len(tag) == 0 {
-		return nil
 	}
-
-	// Rust rebuilds the file with the new chunk inserted at the end of the
-	// stream and the old chunk drained; Splice yields the same bytes without
-	// loading the audio into memory. Validate the resulting stream length first.
-	finalStreamLength := ctx.streamLength + tagChunkSize
-	if ctx.found {
-		finalStreamLength -= ctx.end - ctx.start
-	}
-	if finalStreamLength-8 > math.MaxUint32 {
-		return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
-	}
+	var encoded []byte
 	if len(tag) > 0 {
-		at := uint64(ctx.streamLength) // #nosec G115 -- ctx.streamLength is int64(u32 first-chunk size)+8, always positive and far below uint64 overflow
-		if err := meta.Splice(file, at, at, iffEncodeId3v2Chunk(tag, order, writeOptions)); err != nil {
-			return &meta.FileEncodingError{Source: err}
-		}
+		encoded = iffEncodeId3v2Chunk(tag, order, writeOptions)
 	}
-	if ctx.found {
-		if err := meta.Splice(file, uint64(ctx.start), uint64(ctx.end), nil); err != nil { // #nosec G115 -- ctx.start/end are non-negative chunk positions within the file, derived from Seek positions and u32 chunk sizes
-			return &meta.FileEncodingError{Source: err}
-		}
+	if err := iffReplaceChunks(file, ctx.ranges, uint64(ctx.insertAt), encoded, uint64(ctx.streamLength-8), order, false); err != nil {
+		return &meta.FileEncodingError{Source: err}
 	}
-	return setStreamSize(finalStreamLength)
+	return nil
 }
 
 type iffId3v2Context struct {
+	insertAt     int64 // end of the readable chunks, before any malformed tail
 	streamLength int64
-	found        bool
-	start, end   int64
+	ranges       []iffRange
 }
 
 // iffFindExistingId3v2Chunk ports Rust's `find_existing_id3v2_tag`: the first
@@ -1489,7 +1410,7 @@ func iffFindExistingId3v2Chunk(file meta.FileLike, fileLen int64, order iffByteO
 
 	actualStreamSize := int64(firstSize) + 8
 	// File is lying about its length
-	if fileLen < actualStreamSize {
+	if actualStreamSize < 12 || fileLen < actualStreamSize {
 		return ctx, &meta.SizeMismatchError{}
 	}
 	ctx.streamLength = actualStreamSize
@@ -1527,12 +1448,10 @@ func iffFindExistingId3v2Chunk(file meta.FileLike, fileLen int64, order iffByteO
 		remaining -= int64(iffCorrectPositionRemaining(file, size, remaining))
 
 		if bytes.Equal(fcc[:], id3ChunkName) || bytes.Equal(fcc[:], id3ChunkName2) {
-			ctx.found = true
-			ctx.start = chunkStart
-			ctx.end = firstChunkLen + (total - remaining)
-			break
+			ctx.ranges = append(ctx.ranges, iffRange{uint64(chunkStart), uint64(ctx.streamLength - remaining)})
 		}
 	}
+	ctx.insertAt = ctx.streamLength - remaining
 	return ctx, nil
 }
 
@@ -2208,13 +2127,9 @@ func aiffWriteTextChunks(file meta.FileLike, tag *AiffTextTag, writeOptions meta
 }
 
 func aiffWriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOptions) error {
-	var body []byte
-	if !tag.IsEmpty() {
-		var err error
-		body, err = id3v2.Id3v2Serialize(tag, writeOptions)
-		if err != nil {
-			return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
-		}
+	body, err := id3v2.Id3v2Serialize(tag, writeOptions)
+	if err != nil {
+		return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 	}
 	return aiffWriteId3v2Chunk(file, body, writeOptions)
 }

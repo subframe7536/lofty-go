@@ -194,15 +194,17 @@ most debugging:
     footer bit (0x10) that v2.3 lacks. v2.3 tags are never written with a
     footer.
   - The tag-level unsynchronisation bit is not written (v2.3 and v2.4) because
-    the writer never unsynchronises content; likewise frames are written with
+    the writer never unsynchronises content; likewise unencrypted frames are written with
     the compression, unsynchronisation and data-length-indicator flags cleared,
     since their content is written plain (upstream keeps the parsed flags, so a
     frame read as compressed is re-written claiming to be compressed).
   - v2.3 tag size counts the whole 14-byte extended header (upstream counts 10).
-  - `writeEncrypted` frame length is `len(value)+5` (data length indicator +
-    method symbol + value); upstream uses `+1`.
-  - The v2.4 CRC starts after the restrictions data (byte 24); upstream starts
-    one byte later (25) when restrictions are present.
+  - Encrypted frames preserve their opaque payload and compression flag.
+    The frame length includes all format fields. v2.3 uses decompressed
+    size (only with compression), method symbol, then optional group.
+    v2.4 uses optional group, method symbol, then optional synchsafe DLI.
+  - The v2.4 CRC covers frames and padding after the extended header.
+    Upstream skips padding and the first frame byte when restrictions exist.
   - `Id3v2Header.FullTagSize()` is `Size + 10 (+10 footer)`. Upstream also adds
     `extended_size`, which `Size` already includes, so APE/MPC stream lengths
     for tags with an extended header differ from Rust. New
@@ -211,8 +213,15 @@ most debugging:
     skips the extended header's 4-byte size field, which upstream leaves
     unaccounted. `LocateId3v2` already counts only what is left of the tag
     (upstream reads/skips `size` bytes after the extended header was consumed).
-  - Not fixed (same as upstream): `GroupingIdentity` is flagged but not written
-    for encrypted frames; the v2.4 CRC does not cover padding.
+- **Generic saves:** Companion-only tags survive bound saves and count as
+  content for read-only checks. WAV, AIFF, DFF and DSF serialize companion
+  ID3v2 frames before deciding whether to remove the tag.
+- **IFF:** In lenient mode, insert ID3v2 and RIFF INFO before an unreadable
+  tail so that readers can still reach the new tag. Replace all matching
+  ID3v2 chunks (WAV, AIFF, DFF) and RIFF INFO lists on save because the
+  readers merge duplicate chunks.
+- **Ogg:** When a packet fills a page exactly, the full page has granule
+  position -1. The following zero-length segment finishes the packet.
 - **MP4:** UTF-16 atoms are written as real UTF-16BE; `dfLa` reads a fixed
   18-byte STREAMINFO; after a non-strict bad `data` child later children are
   not pre-read.

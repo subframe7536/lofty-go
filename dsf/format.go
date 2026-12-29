@@ -306,13 +306,9 @@ func (f *DsfFile) RemoveFromPath(path string, t meta.TagType) error {
 
 // dsfWriteId3v2 writes an ID3v2 tag at the DSF metadata offset (EOF).
 func dsfWriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOptions) error {
-	var encoded []byte
-	if !tag.IsEmpty() {
-		var err error
-		encoded, err = id3v2.Id3v2Serialize(tag, writeOptions)
-		if err != nil {
-			return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
-		}
+	encoded, err := id3v2.Id3v2Serialize(tag, writeOptions)
+	if err != nil {
+		return &meta.FileEncodingError{Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 	}
 	return dsfWriteId3v2Chunk(file, encoded)
 }

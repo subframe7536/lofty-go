@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"time"
 	"unicode/utf8"
 
@@ -663,80 +664,30 @@ func oggReadPackets(reader io.ReadSeeker, count int, singleStream bool) ([][]byt
 func oggPaginate(packets [][]byte, serial uint32, abgp uint64, flags byte) []*OggPage {
 	const maxContent = 255 * oggMaxWrittenSegmentCount
 	var pages []*OggPage
-	firstPage, freshPacket, packetFinished := true, true, false
-	var lastSegSize byte
-	var pageContent []byte
-	remaining := maxContent
-
-	flush := func() {
-		var htype byte
-		switch {
-		case firstPage && flags&oggPageBOS != 0:
-			htype = oggPageBOS
-		case !freshPacket:
-			htype = oggPageContinuation
-		}
-		var granule uint64
-		if packetFinished {
-			granule = abgp
-		} else {
-			granule = ^uint64(0)
-		}
-		var segs []byte
-		fullSegs := len(pageContent) / 255
-		for i := 0; i < fullSegs; i++ {
-			segs = append(segs, 255)
-		}
-		if fullSegs != oggMaxWrittenSegmentCount {
-			segs = append(segs, lastSegSize)
-		}
-		pages = append(pages, &OggPage{
-			headerType: htype,
-			granulePos: granule,
-			serial:     serial,
-			sequence:   uint32(len(pages)), // #nosec G115 -- page count fits in uint32
-			segments:   segs,
-			data:       pageContent,
-		})
-		pageContent = nil
-		packetFinished = false
-		remaining = maxContent
-	}
-
 	for _, packet := range packets {
-		freshPacket = true
-		lastSegSize = byte(len(packet) % 255)
-		if len(packet) == 0 {
-			packetFinished = true
-			flush()
-			firstPage = false
-			continue
-		}
-		pkt := packet
-		for len(pkt) > 0 {
-			n := remaining
-			if len(pkt) < n {
-				n = len(pkt)
+		// All lacing values on a full page are 255. Even when no bytes
+		// remain, the packet ends on the next page with a zero segment.
+		for first := true; ; first = false {
+			n := min(len(packet), maxContent)
+			page := &OggPage{
+				serial:     serial,
+				sequence:   uint32(len(pages)), // #nosec G115 -- page sequence numbers wrap at 32 bits
+				granulePos: math.MaxUint64,
+				data:       bytes.Clone(packet[:n]),
+				segments:   bytes.Repeat([]byte{255}, n/255),
 			}
-			pageContent = append(pageContent, pkt[:n]...)
-			remaining -= n
-			pkt = pkt[n:]
-			if len(pkt) == 0 {
-				packetFinished = true
+			if len(pages) == 0 {
+				page.headerType = flags & oggPageBOS
+			} else if !first {
+				page.headerType = oggPageContinuation
 			}
-			if remaining == 0 || len(pkt) == 0 {
-				flush()
+			pages = append(pages, page)
+			if n < maxContent {
+				page.segments = append(page.segments, byte(n%255))
+				page.granulePos = abgp
+				break
 			}
-			firstPage = false
-			freshPacket = false
-		}
-		if len(pageContent) > 0 {
-			flush()
-		}
-		// A packet exactly filling a page needs a nil page to mark its end
-		if len(packet)%(255*oggMaxWrittenSegmentCount) == 0 {
-			packetFinished = true
-			flush()
+			packet = packet[n:]
 		}
 	}
 	if len(pages) > 0 && flags&oggPageEOS != 0 {

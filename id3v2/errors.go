@@ -121,7 +121,7 @@ func frameParseUndersized(id FrameId) *FrameParseError {
 }
 
 func frameParseMissingDLI(id FrameId) *FrameParseError {
-	return frameParseErrorMsg(meta.Some(id), "encountered an encrypted frame without a data length indicator")
+	return frameParseErrorMsg(meta.Some(id), "encountered a compressed frame without a data length indicator")
 }
 
 func frameParseInvalidLanguage(language [3]byte) *FrameParseError {
@@ -158,7 +158,7 @@ func frameEncodingErrorMsg(id meta.Option[FrameId], message string) *FrameEncodi
 }
 
 func frameEncodingMissingDLI(id FrameId) *FrameEncodingError {
-	return frameEncodingErrorMsg(meta.Some(id), "encountered an encrypted frame without a data length indicator")
+	return frameEncodingErrorMsg(meta.Some(id), "encountered a compressed frame without a data length indicator")
 }
 
 func frameEncodingInvalidLanguage(language [3]byte) *FrameEncodingError {

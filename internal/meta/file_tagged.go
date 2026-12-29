@@ -295,7 +295,7 @@ func (b *BoundTaggedFile) Save(writeOptions WriteOptions) error {
 	// Rust `BoundTaggedFile::save` drops emptied tags afterwards.
 	kept := make([]*Tag, 0, len(b.tags))
 	for _, tag := range b.tags {
-		if !tag.IsEmpty() {
+		if tag.hasWriteContent() {
 			kept = append(kept, tag)
 		}
 	}

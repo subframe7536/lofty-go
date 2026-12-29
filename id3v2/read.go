@@ -366,53 +366,65 @@ func parsedFrameRead(reader io.Reader, version Id3v2Version, tagFlags Id3v2TagFl
 		return nil, parsedFrameSkip, nil
 	}
 
-	// Get the encryption method symbol
-	if flags.Encryption.IsSome() {
+	// Frame format fields follow the order of their flag bits. In v2.3 the
+	// decompressed size is big-endian; v2.4 uses a separate synchsafe DLI.
+	v23 := version == id3v2Version3
+	if !v23 && flags.Compression && flags.DataLengthIndicator.IsNone() {
+		return nil, 0, frameParseMissingDLI(id)
+	}
+	readByte := func(field *meta.Option[byte]) error {
+		if field.IsNone() {
+			return nil
+		}
 		if size < 1 {
-			return nil, 0, frameParseUndersized(id)
+			return frameParseUndersized(id)
 		}
 		var b [1]byte
 		if _, err := io.ReadFull(reader, b[:]); err != nil {
-			return nil, 0, frameParseError(meta.Some(id), err)
+			return frameParseError(meta.Some(id), err)
 		}
-		flags.Encryption = meta.Some(b[0])
+		*field = meta.Some(b[0])
 		size--
+		return nil
 	}
-
-	// Get the group identifier
-	if flags.GroupingIdentity.IsSome() {
-		if size < 1 {
-			return nil, 0, frameParseUndersized(id)
-		}
-		var b [1]byte
-		if _, err := io.ReadFull(reader, b[:]); err != nil {
-			return nil, 0, frameParseError(meta.Some(id), err)
-		}
-		flags.GroupingIdentity = meta.Some(b[0])
-		size--
-	}
-
-	// Get the real data length
-	if flags.DataLengthIndicator.IsSome() || flags.Compression {
+	readLength := func() error {
 		if size < 4 {
-			return nil, 0, frameParseUndersized(id)
+			return frameParseUndersized(id)
 		}
 		var lb [4]byte
 		if _, err := io.ReadFull(reader, lb[:]); err != nil {
-			return nil, 0, frameParseError(meta.Some(id), err)
+			return frameParseError(meta.Some(id), err)
 		}
-		flags.DataLengthIndicator = meta.Some(util.Unsynchsafe32(lb[:]))
+		if v23 {
+			flags.DataLengthIndicator = meta.Some(binary.BigEndian.Uint32(lb[:]))
+		} else {
+			flags.DataLengthIndicator = meta.Some(util.Unsynchsafe32(lb[:]))
+		}
 		size -= 4
+		return nil
 	}
-
+	if v23 && flags.Compression {
+		if err := readLength(); err != nil {
+			return nil, 0, err
+		}
+	}
+	first, second := &flags.GroupingIdentity, &flags.Encryption
+	if v23 {
+		first, second = second, first
+	}
+	if err := readByte(first); err != nil {
+		return nil, 0, err
+	}
+	if err := readByte(second); err != nil {
+		return nil, 0, err
+	}
+	if !v23 && flags.DataLengthIndicator.IsSome() {
+		if err := readLength(); err != nil {
+			return nil, 0, err
+		}
+	}
 	if size == 0 {
 		return nil, 0, frameParseUndersized(id)
-	}
-
-	// Encrypted frames need a data length indicator; check before reading
-	// (Rust `handle_encryption`).
-	if flags.Encryption.IsSome() && flags.DataLengthIndicator.IsNone() {
-		return nil, 0, frameParseMissingDLI(id)
 	}
 
 	// Restrict to the frame content. Like Rust's `reader.take(size)`, a frame
@@ -423,7 +435,7 @@ func parsedFrameRead(reader io.Reader, version Id3v2Version, tagFlags Id3v2TagFl
 		return nil, 0, frameParseError(meta.Some(id), err)
 	}
 
-	// Flags applied in order: unsynchronization -> compression -> encryption
+	// Undo unsynchronisation before handling opaque or compressed content.
 	if flags.Unsynchronisation {
 		content = Id3v2Deunsync(content)
 	}
@@ -432,7 +444,7 @@ func parsedFrameRead(reader io.Reader, version Id3v2Version, tagFlags Id3v2TagFl
 	contentDepth := readerDepth(reader) + 1
 	var contentReader io.Reader = &ownedReader{buf: content, depth: contentDepth}
 	var zlibReader *lazyZlibReader
-	if flags.Compression {
+	if flags.Compression && flags.Encryption.IsNone() {
 		// Decompression is lazy, like Rust's `ZlibDecoder`: a corrupt stream
 		// surfaces as a read error, which parsers that tolerate a short read
 		// keep tolerating. Output beyond the allocation limit is not

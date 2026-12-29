@@ -2,8 +2,10 @@ package lofty_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 	"testing"
 
 	. "github.com/subframe7536/lofty-go"
@@ -188,5 +190,183 @@ func TestAuditIffSaveFilePreservesFormatSpecific(t *testing.T) {
 	}
 	if !bytes.Contains(bf.Bytes(), []byte("kept comment")) {
 		t.Fatal("AiffFile.SaveFile dropped COMT comment")
+	}
+}
+
+func TestCompanionOnlyID3Save(t *testing.T) {
+	for _, name := range []string{"wav_format_pcm.wav", "full_test.aiff", "full_test.dff", "full_test.dsf", "full_test.mp3", "full_test.aac"} {
+		t.Run(name, func(t *testing.T) {
+			f := NewBytesFile(readAsset(t, name))
+			opts := NewWriteOptions()
+			tag := NewId3v2Tag()
+			id := FrameIdValid("XABC")
+			data := []byte{1, 2, 3}
+			tag.Frames.Push(NewBinaryFrame(id, data))
+			if err := tag.SaveTo(f, opts); err != nil {
+				t.Fatal(err)
+			}
+			read := func() *TaggedFile {
+				tf, err := ReadFrom(bytes.NewReader(f.Bytes()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return tf
+			}
+			bound := NewBoundTaggedFile(f, read())
+			if err := bound.Save(opts); err != nil {
+				t.Fatal(err)
+			}
+			for _, tf := range []*TaggedFile{read(), &bound.TaggedFile} {
+				g := tf.Tag(TagTypeID3v2)
+				if g == nil || !g.HasFormatSpecificItems() {
+					t.Fatal("lost companion-only ID3 tag")
+				}
+				frame, ok := Id3v2TagFromTag(g).Frames.Get(id).(*BinaryFrame)
+				if !ok || !bytes.Equal(frame.Data, data) {
+					t.Fatal("lost binary frame")
+				}
+			}
+			if err := TagTypeID3v2.RemoveFrom(f, opts); err != nil {
+				t.Fatal(err)
+			}
+			if read().Tag(TagTypeID3v2) != nil {
+				t.Fatal("explicit removal left ID3 tag")
+			}
+		})
+	}
+}
+
+func TestWavWriteBeforeInvalidChunk(t *testing.T) {
+	original, err := os.ReadFile(testAsset("issue_174_waveformatextensible-ieeefloat-44100Hz-mono95060.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The malformed LIST starts at byte 174, inside the declared RIFF size.
+	for _, typ := range []TagType{TagTypeID3v2, TagTypeRiffInfo} {
+		t.Run(typ.String(), func(t *testing.T) {
+			f := NewBytesFile(bytes.Clone(original))
+			tag := NewTag(typ)
+			tag.SetTitle("title")
+			wo := NewWriteOptions()
+			wo.ParseOptions.ParsingMode = ParsingModeStrict
+			if err := tag.SaveTo(f, wo); err == nil || !bytes.Equal(f.Bytes(), original) {
+				t.Fatal("strict write must fail without modifying the file")
+			}
+			for _, title := range []string{"first", "a longer replacement"} {
+				tag.SetTitle(title)
+				if err := tag.SaveTo(f, NewWriteOptions()); err != nil {
+					t.Fatal(err)
+				}
+				// Only the RIFF length may change before the insertion point.
+				if len(f.Bytes()) < len(original) || !bytes.Equal(f.Bytes()[:4], original[:4]) || !bytes.Equal(f.Bytes()[8:174], original[8:174]) {
+					t.Fatal("header or audio changed")
+				}
+				if !bytes.HasSuffix(f.Bytes(), original[174:]) {
+					t.Fatal("malformed tail changed")
+				}
+				tf, err := ReadFrom(bytes.NewReader(f.Bytes()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tf.Tag(typ) == nil {
+					t.Fatal("new tag is unreachable")
+				}
+				if got, _ := tf.Tag(typ).Title(); got != title {
+					t.Fatalf("title = %q, want %q", got, title)
+				}
+			}
+		})
+	}
+}
+
+func TestCompanionOnlyID3ReadOnly(t *testing.T) {
+	tag := NewId3v2Tag()
+	tag.Frames.Push(NewBinaryFrame(FrameIdValid("XABC"), []byte{1}))
+	for _, name := range []string{"../flac_with_id3v2.flac", "full_test.ape", "mpc_sv8.mpc"} {
+		t.Run(name, func(t *testing.T) {
+			original := readAsset(t, name)
+			f := NewBytesFile(bytes.Clone(original))
+			var unsupported *UnsupportedTagError
+			if err := tag.Tag().SaveTo(f, NewWriteOptions()); !errors.As(err, &unsupported) || !bytes.Equal(f.Bytes(), original) {
+				t.Fatalf("expected read-only rejection without modification, got %v", err)
+			}
+		})
+	}
+}
+
+func TestDuplicateIffTags(t *testing.T) {
+	wav, err := os.ReadFile(taglibPath("duplicate_tags.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		typ  TagType
+		src  []byte
+	}{
+		{"wav ID3", TagTypeID3v2, wav},
+		{"wav INFO", TagTypeRiffInfo, wav},
+		{"aiff", TagTypeID3v2, readAsset(t, "full_test.aiff")},
+		{"dff", TagTypeID3v2, readAsset(t, "full_test.dff")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewBytesFile(bytes.Clone(tc.src))
+			if tc.name == "aiff" || tc.name == "dff" {
+				// Append another ID3 chunk to the tagged fixture.
+				var buf bytes.Buffer
+				old := NewId3v2Tag()
+				old.SetTitle("old")
+				if err := old.DumpTo(&buf, NewWriteOptions()); err != nil {
+					t.Fatal(err)
+				}
+				b := append(f.Bytes(), "id3 "...)
+				if tc.name == "dff" {
+					b = binary.BigEndian.AppendUint64(b, uint64(buf.Len()))
+				} else {
+					b = binary.BigEndian.AppendUint32(b, uint32(buf.Len()))
+				}
+				b = append(b, buf.Bytes()...)
+				if buf.Len()%2 != 0 {
+					b = append(b, 0)
+				}
+				if tc.name == "dff" {
+					binary.BigEndian.PutUint64(b[4:], uint64(len(b)-12))
+				} else {
+					binary.BigEndian.PutUint32(b[4:], uint32(len(b)-8))
+				}
+				f = NewBytesFile(b)
+			}
+			read := func() *TaggedFile {
+				tf, err := ReadFrom(bytes.NewReader(f.Bytes()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return tf
+			}
+			for _, title := range []string{"first", "a much longer second title", "A"} {
+				tf := read()
+				tag := tf.Tag(tc.typ)
+				if tag == nil {
+					t.Fatal("missing tag")
+				}
+				tag.SetTitle(title)
+				if err := tag.SaveTo(f, NewWriteOptions()); err != nil {
+					t.Fatal(err)
+				}
+				got := read().Tag(tc.typ)
+				if got == nil {
+					t.Fatal("lost tag")
+				}
+				if titles := got.GetStrings(ItemKeyTrackTitle); len(titles) != 1 || titles[0] != title {
+					t.Fatalf("titles %q, want only %q", titles, title)
+				}
+			}
+			if err := tc.typ.RemoveFrom(f, NewWriteOptions()); err != nil {
+				t.Fatal(err)
+			}
+			if read().Tag(tc.typ) != nil {
+				t.Fatal("old tag reappeared")
+			}
+		})
 	}
 }

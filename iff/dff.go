@@ -1482,13 +1482,9 @@ func dffWriteTextChunks(file meta.FileLike, tag *DffTextTag, writeOptions meta.W
 // --- ID3v2-in-DFF chunk writer (64-bit BE chunk header) ---
 
 func dffWriteId3v2(file meta.FileLike, tag *meta.Tag, writeOptions meta.WriteOptions) error {
-	var body []byte
-	if !tag.IsEmpty() {
-		var err error
-		body, err = id3v2.Id3v2Serialize(tag, writeOptions)
-		if err != nil {
-			return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
-		}
+	body, err := id3v2.Id3v2Serialize(tag, writeOptions)
+	if err != nil {
+		return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: &meta.TagEncodingError{TagType: meta.TagTypeID3v2, HasTagType: true, Source: err}}
 	}
 	return dffWriteId3v2Chunk(file, body, writeOptions)
 }
@@ -1507,12 +1503,6 @@ func dffEncodeId3v2Chunk(tag []byte, writeOptions meta.WriteOptions) []byte {
 }
 
 func dffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteOptions) error {
-	var tagChunkSize uint64
-	if len(tag) > 0 {
-		pad := uint64(len(tag) % 2)
-		tagChunkSize = uint64(len(tag)) + iffChunkHeader64Size + pad
-	}
-
 	fileLen, err := util.StreamLen(file)
 	if err != nil {
 		return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
@@ -1540,12 +1530,12 @@ func dffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 	if _, err := file.Seek(dffFirstChunkLen, io.SeekStart); err != nil {
 		return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
 	}
-	var scanLen uint64
-	if streamLen > dffFirstChunkLen {
-		scanLen = streamLen - dffFirstChunkLen
+	if streamLen < dffFirstChunkLen {
+		return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: &meta.SizeMismatchError{}}
 	}
-	var existing *dffByteRange
-	inner := newIffChunks64(file, scanLen)
+	var ranges []iffRange
+	at := uint64(dffFirstChunkLen)
+	inner := newIffChunks64(file, streamLen-dffFirstChunkLen)
 	for {
 		ch, err := inner.next(writeOptions.ParseOptions.ParsingMode)
 		if err != nil {
@@ -1554,78 +1544,19 @@ func dffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 		if ch == nil {
 			break
 		}
+		if err := inner.skip(); err != nil {
+			return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: &meta.FileParseError{FileType: meta.FileTypeDff, Source: err}}
+		}
+		at = inner.streamPosition() + dffFirstChunkLen
 		if string(ch.fourcc[:]) == "ID3 " || string(ch.fourcc[:]) == "id3 " {
-			start := ch.start + dffFirstChunkLen
-			if err := inner.skip(); err != nil {
-				return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: &meta.FileParseError{FileType: meta.FileTypeDff, Source: err}}
-			}
-			end := inner.streamPosition() + dffFirstChunkLen
-			existing = &dffByteRange{start: start, end: end}
-			break
+			ranges = append(ranges, iffRange{ch.start + dffFirstChunkLen, at})
 		}
 	}
-
-	if existing != nil {
-		existingLen := existing.end - existing.start
-		if existing.end == streamLen && fileLen == streamLen {
-			updatedStreamLen := streamLen - existingLen + tagChunkSize
-			updatedChunkSize := updatedStreamLen - iffChunkHeader64Size
-
-			if len(tag) == 0 {
-				if err := file.Truncate(int64(existing.start)); err != nil { // #nosec G115 -- valid file offset
-					return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-				}
-			} else {
-				if _, err := file.Seek(int64(existing.start), io.SeekStart); err != nil { // #nosec G115 -- valid file offset
-					return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-				}
-				if _, err := file.Write(dffEncodeId3v2Chunk(tag, writeOptions)); err != nil {
-					return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-				}
-				if existingLen > tagChunkSize {
-					rem := existingLen - tagChunkSize
-					if err := file.Truncate(int64(existing.end - rem)); err != nil { // #nosec G115 -- valid file offset
-						return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-					}
-				}
-			}
-			if _, err := file.Seek(4, io.SeekStart); err != nil {
-				return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-			}
-			var sz [8]byte
-			binary.BigEndian.PutUint64(sz[:], updatedChunkSize)
-			if _, err := file.Write(sz[:]); err != nil {
-				return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-			}
-			return nil
-		}
-	} else if len(tag) == 0 {
-		return nil
-	}
-
-	insertPos := streamLen
-	if existing != nil {
-		insertPos -= existing.end - existing.start
-	}
-	updatedChunkSize := insertPos + tagChunkSize - iffChunkHeader64Size
-
-	if existing != nil {
-		if err := meta.Splice(file, existing.start, existing.end, nil); err != nil {
-			return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-		}
-	}
+	var encoded []byte
 	if len(tag) > 0 {
-		chunkBytes := dffEncodeId3v2Chunk(tag, writeOptions)
-		if err := meta.Splice(file, insertPos, insertPos, chunkBytes); err != nil {
-			return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-		}
+		encoded = dffEncodeId3v2Chunk(tag, writeOptions)
 	}
-	if _, err := file.Seek(4, io.SeekStart); err != nil {
-		return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
-	}
-	var sz [8]byte
-	binary.BigEndian.PutUint64(sz[:], updatedChunkSize)
-	if _, err := file.Write(sz[:]); err != nil {
+	if err := iffReplaceChunks(file, ranges, at, encoded, firstChunk.size, binary.BigEndian, true); err != nil {
 		return &meta.FileEncodingError{FileType: meta.FileTypeDff, Source: err}
 	}
 	return nil

@@ -1209,21 +1209,17 @@ func TestTaglibOggPageGranulePosition(t *testing.T) {
 	f := taglibTempFile(t, "empty.ogg")
 	defer f.Close()
 
-	// Huge comment → comment packet spans pages → granule -1 on the
-	// continuation page.
-	for i, tc := range []struct {
+	// The default padding aligns even a small comment to a full page.
+	// Only the page with the terminating lace has a granule position.
+	for _, tc := range []struct {
 		comment     string
+		padding     uint32
 		wantGranule int64
 	}{
-		{string(make([]byte, 70000)), -1},
-		{"A small comment", 0},
+		{strings.Repeat("A", 70000), DefaultPreferredPadding, -1},
+		{"A small comment", DefaultPreferredPadding, -1},
+		{"A small comment", 0, 0},
 	} {
-		for j := range tc.comment {
-			_ = j
-		}
-		if i == 0 {
-			tc.comment = string(bytes.Repeat([]byte{'A'}, 70000))
-		}
 		if _, err := f.Seek(0, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -1244,23 +1240,37 @@ func TestTaglibOggPageGranulePosition(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := writeTag(tag, vf2, NewWriteOptions()); err != nil {
+		opts := NewWriteOptions()
+		opts.PreferredPadding = tc.padding
+		if err := writeTag(tag, vf2, opts); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := f.Seek(0x3A, 0); err != nil {
 			t.Fatal(err)
 		}
-		hdr := make([]byte, 14)
-		if _, err := f.Read(hdr); err != nil {
-			t.Fatal(err)
+		for first := true; ; first = false {
+			page, err := ReadOggPage(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := page.Header()
+			if first && (h.HeaderType != 0 || int64(h.Abgp) != tc.wantGranule) {
+				t.Fatalf("first comment page = %+v, want granule %d", h, tc.wantGranule)
+			}
+			if !first && h.HeaderType&1 == 0 {
+				t.Fatal("missing continuation flag")
+			}
+			if h.Segments[len(h.Segments)-1] < 255 {
+				if h.Abgp != 0 {
+					t.Fatalf("terminating granule = %d, want 0", h.Abgp)
+				}
+				break
+			}
+			if h.Abgp != ^uint64(0) {
+				t.Fatalf("unfinished granule = %d, want -1", h.Abgp)
+			}
 		}
-		if !bytes.Equal(hdr[:6], []byte("OggS\x00\x00")) {
-			t.Fatalf("bad page header %x", hdr[:6])
-		}
-		granule := int64(binary.LittleEndian.Uint64(hdr[6:]))
-		if granule != tc.wantGranule {
-			t.Fatalf("granule = %d, want %d", granule, tc.wantGranule)
-		}
+
 	}
 }
 

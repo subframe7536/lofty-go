@@ -125,40 +125,66 @@ func TestWriteDropsUnsynchronisationFlag(t *testing.T) {
 	}
 }
 
-// (c) The length of an encrypted frame covers the data length indicator.
-func TestWriteEncryptedFrameLength(t *testing.T) {
-	for _, v23 := range []bool{false, true} {
-		var buf bytes.Buffer
-		flags := FrameFlags{Encryption: meta.Some(uint8(0x81)), DataLengthIndicator: meta.Some(uint32(9))}
-		value := []byte{1, 2, 3, 4, 5}
-		if err := writeFrame(&buf, "XENC", flags, value, fixesWriteOpts(v23)); err != nil {
-			t.Fatal(err)
-		}
-		out := buf.Bytes()
-		var length int
-		if v23 {
-			length = int(out[4])<<24 | int(out[5])<<16 | int(out[6])<<8 | int(out[7])
-		} else {
-			length = int(out[4])<<21 | int(out[5])<<14 | int(out[6])<<7 | int(out[7])
-		}
-		if want := len(out) - 10; length != want {
-			t.Fatalf("v23=%v: frame length = %d, want %d", v23, length, want)
-		}
-		if length != 4+1+len(value) {
-			t.Fatalf("v23=%v: frame length = %d, want DLI + symbol + value", v23, length)
-		}
+func TestWriteEncryptedFrameLayout(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		v23, compressed, grouped, dli bool
+		prefix                        []byte
+	}{
+		{"v23", true, false, false, false, []byte{0x81}},
+		{"v23 grouped", true, false, true, true, []byte{0x81, 7}},
+		{"v23 compressed", true, true, true, true, []byte{0, 0, 0, 129, 0x81, 7}},
+		{"v24", false, false, false, true, []byte{0x81, 0, 0, 1, 1}},
+		{"v24 no DLI", false, false, false, false, []byte{0x81}},
+		{"v24 grouped", false, false, true, true, []byte{7, 0x81, 0, 0, 1, 1}},
+		{"v24 compressed", false, true, true, true, []byte{7, 0x81, 0, 0, 1, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flags := FrameFlags{Encryption: meta.Some(byte(0x81)), Compression: tc.compressed}
+			if tc.grouped {
+				flags.GroupingIdentity = meta.Some(byte(7))
+			}
+			if tc.dli {
+				flags.DataLengthIndicator = meta.Some(uint32(129))
+			}
+			tag := NewId3v2Tag()
+			data := []byte{1, 2, 3, 4, 5}
+			f := NewBinaryFrame(FrameIdValid("XENC"), data)
+			f.SetFlags(flags)
+			tag.Frames.Push(f)
+			tag.SetTitle("after")
+			opts := fixesWriteOpts(tc.v23)
+			out := dumpTag(t, tag, opts)
+			want := rtCat(tc.prefix, data)
+			if !bytes.HasPrefix(out[20:], want) || !bytes.Equal(out[14:18], rtSynch(len(want))) {
+				t.Fatalf("frame bytes %x, want payload %x", out[10:], want)
+			}
+			_, back := fixesRead(t, out)
+			if tc.v23 && !tc.compressed {
+				flags.DataLengthIndicator = meta.None[uint32]()
+			}
+			got, ok := back.Frames.Get(f.ID()).(*BinaryFrame)
+			if !ok || got.Flags() != flags || !bytes.Equal(got.Data, data) || rtText(t, back) != "after" {
+				t.Fatalf("unexpected encrypted frame or following title: %#v", got)
+			}
+			if !bytes.Equal(dumpTag(t, back, opts), out) {
+				t.Fatal("second write changed bytes")
+			}
+		})
 	}
+}
 
-	// Round trip: a following frame must still be found.
-	var body bytes.Buffer
-	flags := FrameFlags{Encryption: meta.Some(uint8(0x81)), DataLengthIndicator: meta.Some(uint32(9))}
-	if err := writeFrame(&body, "XENC", flags, []byte{1, 2, 3, 4, 5}, fixesWriteOpts(false)); err != nil {
-		t.Fatal(err)
+func TestWriteV4CrcIncludesPadding(t *testing.T) {
+	tag := NewId3v2Tag()
+	tag.SetTitle("crc")
+	tag.SetFlags(Id3v2TagFlags{Crc: true})
+	data := dumpTag(t, tag, meta.NewWriteOptions())
+	var got uint32
+	for _, b := range data[17:22] {
+		got = got<<7 | uint32(b)
 	}
-	body.Write(rtFrame("TIT2", 0, append([]byte{3}, "after"...), true))
-	_, tag := fixesRead(t, rtTag(4, 0, body.Bytes()))
-	if got := rtText(t, tag); got != "after" {
-		t.Fatalf("frame after the encrypted frame = %q", got)
+	if want := crc32.ChecksumIEEE(data[22:]); got != want {
+		t.Fatalf("CRC = %x, want %x", got, want)
 	}
 }
 

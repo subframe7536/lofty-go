@@ -544,11 +544,14 @@ func TestOggPagerPaginateLargePerfectlyDivisible(t *testing.T) {
 	const pagesToWrite = 20
 	const packetSize = (oggMaxWrittenSegmentCount * 255) * pagesToWrite
 	packet := make([]byte, packetSize)
-	pages := oggPaginate([][]byte{packet}, 1234, 0, 0)
+	pages := oggPaginate([][]byte{packet}, 1234, 42, oggPageEOS)
 	if len(pages) != pagesToWrite+1 {
 		t.Fatalf("len(pages) = %d, want %d", len(pages), pagesToWrite+1)
 	}
 	for i := 0; i < len(pages)-1; i++ {
+		if pages[i].granulePos != math.MaxUint64 || pages[i].headerType&oggPageEOS != 0 {
+			t.Fatalf("page %d incorrectly ends the packet", i)
+		}
 		for j, s := range pages[i].segments {
 			if s != 255 {
 				t.Fatalf("page %d segment %d = %d, want 255", i, j, s)
@@ -556,6 +559,9 @@ func TestOggPagerPaginateLargePerfectlyDivisible(t *testing.T) {
 		}
 	}
 	last := pages[len(pages)-1]
+	if last.granulePos != 42 || last.headerType != oggPageContinuation|oggPageEOS {
+		t.Fatalf("bad terminating page: %+v", last)
+	}
 	if !bytes.Equal(last.segments, []byte{0}) {
 		t.Fatalf("last segments = %v, want [0]", last.segments)
 	}

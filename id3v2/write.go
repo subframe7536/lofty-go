@@ -84,6 +84,10 @@ func createTag(flags Id3v2TagFlags, frames []Frame, writeOptions meta.WriteOptio
 		return nil, err
 	}
 
+	// ID3v2.4 includes padding in the CRC, but excludes the footer.
+	if err := writeTagPadding(&id3v2, paddingSize); err != nil {
+		return nil, &Id3v2EncodingError{Source: err}
+	}
 	out := id3v2.Bytes()
 	sizeSynch, err := synchsafe32Checked(totalTagSize)
 	if err != nil {
@@ -94,19 +98,7 @@ func createTag(flags Id3v2TagFlags, frames []Frame, writeOptions meta.WriteOptio
 	if flags.Crc {
 		// Normal ID3v2 header (10) + extended header v4 (6)
 		const crcPos = 16
-		contentStart := crcPos + 6
-		if flags.Restrictions != nil {
-			// Restrictions data is 2 bytes (length + restrictions byte).
-			// Deviation from upstream: Rust adds 3 here, so it hashes from
-			// byte 25 instead of 24 and skips the first content byte.
-			contentStart += 2
-		}
-		// Clamped so a tag with no content after it cannot slice out of range.
-		var crcContent []byte
-		if contentStart <= len(out) {
-			crcContent = out[contentStart:]
-		}
-		crc := crc32Of(crcContent)
+		crc := crc32Of(out[headerLen:])
 		// The CRC-32 is stored as a 35 bit synchsafe integer
 		var encodedCrc [5]byte
 		for i := 0; i < 5; i++ {
@@ -118,8 +110,6 @@ func createTag(flags Id3v2TagFlags, frames []Frame, writeOptions meta.WriteOptio
 
 	if flags.Footer {
 		writeTagFooter(&id3v2)
-	} else if err := writeTagPadding(&id3v2, paddingSize); err != nil {
-		return nil, &Id3v2EncodingError{Source: err}
 	}
 
 	return id3v2.Bytes(), nil
@@ -421,38 +411,49 @@ func writeFrame(w io.Writer, name string, flags FrameFlags, value []byte, writeO
 func writeEncrypted(w io.Writer, name string, value []byte, flags FrameFlags, writeOptions meta.WriteOptions) error {
 	methodSymbol, _ := flags.Encryption.Get()
 	if methodSymbol <= 0x80 {
-		return frameEncodingErrorMsg(meta.Some(FrameIdValid(name)),
-			"attempted to write an encrypted frame with an invalid method symbol")
+		return frameEncodingErrorMsg(meta.Some(FrameIdValid(name)), "attempted to write an encrypted frame with an invalid method symbol")
 	}
-	// The content is written as-is (see writeFrame).
-	flags.Compression = false
+	// Encrypted content is opaque. Preserve compression and its original length.
 	flags.Unsynchronisation = false
-	if dli, ok := flags.DataLengthIndicator.Get(); ok && dli > 0 {
-		// Deviation from upstream: the frame body is the data length indicator
-		// (4) + method symbol (1) + value, so the length is len(value)+5. Rust
-		// counts only the symbol (+1) and the frame ends 4 bytes early.
-		if err := writeFrameHeader(w, name, uint32(len(value)+5), flags, writeOptions); err != nil { // #nosec G115 -- mirrors Rust's `as u32` length cast; truncation is intentional parity
-			return err
+	dli, hasDLI := flags.DataLengthIndicator.Get()
+	if flags.Compression && !hasDLI {
+		return frameEncodingMissingDLI(FrameIdValid(name))
+	}
+	group, grouped := flags.GroupingIdentity.Get()
+	prefix := make([]byte, 0, 6)
+	if writeOptions.UseID3v23 {
+		// v2.3 has a decompressed size only when compressed.
+		if flags.Compression {
+			prefix = binary.BigEndian.AppendUint32(prefix, dli)
 		}
-		if !writeOptions.UseID3v23 {
-			var err error
-			dli, err = synchsafe32Checked(dli)
+		prefix = append(prefix, methodSymbol)
+		if grouped {
+			prefix = append(prefix, group)
+		}
+	} else {
+		if grouped {
+			prefix = append(prefix, group)
+		}
+		prefix = append(prefix, methodSymbol)
+		if hasDLI {
+			encoded, err := synchsafe32Checked(dli)
 			if err != nil {
-				return frameEncodingError(meta.None[FrameId](), err)
+				return frameEncodingError(meta.Some(FrameIdValid(name)), err)
 			}
+			prefix = binary.BigEndian.AppendUint32(prefix, encoded)
 		}
-		var lb [4]byte
-		binary.BigEndian.PutUint32(lb[:], dli)
-		if _, err := w.Write(lb[:]); err != nil {
-			return err
-		}
-		if _, err := w.Write([]byte{methodSymbol}); err != nil {
-			return err
-		}
-		_, err := w.Write(value)
+	}
+	if uint64(len(value))+uint64(len(prefix)) > synchsafeMax {
+		return &meta.TooMuchDataError{}
+	}
+	if err := writeFrameHeader(w, name, uint32(len(value)+len(prefix)), flags, writeOptions); err != nil {
 		return err
 	}
-	return frameEncodingMissingDLI(FrameIdValid(name))
+	if _, err := w.Write(prefix); err != nil {
+		return err
+	}
+	_, err := w.Write(value)
+	return err
 }
 
 func writeFrameHeader(w io.Writer, name string, length uint32, flags FrameFlags, writeOptions meta.WriteOptions) error {

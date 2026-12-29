@@ -122,6 +122,10 @@ func WriteConcreteTag(file *VerifiedFile, tagType TagType, tag any, writeOptions
 	return false, nil
 }
 
+// IsEmpty only describes generic items and pictures. A companion can
+// still serialize frames, so it must not be treated as a deletion.
+func (t *Tag) hasWriteContent() bool { return !t.IsEmpty() || t.HasFormatSpecificItems() }
+
 // WriteTag writes a tag to a file of the verified format.
 func WriteTag(tag *Tag, file *VerifiedFile, writeOptions WriteOptions) error {
 	format := file.Format()
@@ -133,7 +137,7 @@ func WriteTag(tag *Tag, file *VerifiedFile, writeOptions WriteOptions) error {
 	support := format.TagSupport(tag.tagType)
 	// Rust tag_ext::save_to: empty tag writes are allowed for read-only
 	// formats, since they'll be stripped; non-empty writes are rejected.
-	if support == TagSupportUnsupported || (!support.IsWritable() && !tag.IsEmpty()) {
+	if support == TagSupportUnsupported || (!support.IsWritable() && tag.hasWriteContent()) {
 		return &FileEncodingError{FileType: format, Source: &UnsupportedTagError{}}
 	}
 	registryMu.RLock()
