@@ -297,7 +297,6 @@ func TestReadOptionsWithCoverArt(t *testing.T) {
 							if !g.IsEmpty() || g.HasFormatSpecificItems() {
 								t.Fatalf("ReadTags=false returned content in %v", g.TagType())
 							}
-
 						}
 						continue
 					}
