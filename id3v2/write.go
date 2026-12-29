@@ -443,10 +443,11 @@ func writeEncrypted(w io.Writer, name string, value []byte, flags FrameFlags, wr
 			prefix = binary.BigEndian.AppendUint32(prefix, encoded)
 		}
 	}
-	if uint64(len(value))+uint64(len(prefix)) > synchsafeMax {
+	frameSize := uint64(len(value)) + uint64(len(prefix))
+	if frameSize > synchsafeMax {
 		return &meta.TooMuchDataError{}
 	}
-	if err := writeFrameHeader(w, name, uint32(len(value)+len(prefix)), flags, writeOptions); err != nil {
+	if err := writeFrameHeader(w, name, uint32(frameSize), flags, writeOptions); err != nil {
 		return err
 	}
 	if _, err := w.Write(prefix); err != nil {

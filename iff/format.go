@@ -1141,7 +1141,11 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 		// iffCorrectPosition peeks at the pad byte like Rust's Chunks::skip
 		remaining -= int64(size) + int64(iffCorrectPosition(file, size, scanBound))
 		if isInfo {
-			lists = append(lists, iffRange{uint64(pos), uint64(scanBound - remaining)})
+			end := scanBound - remaining
+			if pos < 0 || end < 0 || end < pos || end > scanBound {
+				return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
+			}
+			lists = append(lists, iffRange{uint64(pos), uint64(end)})
 		}
 	}
 	// Encode the INFO list
@@ -1153,7 +1157,11 @@ func wavWriteRiffInfoTag(file meta.FileLike, tag *RiffInfoTag, writeOptions meta
 	}
 
 	// Replace at the first list or insert before an unreadable tail.
-	at := uint64(scanBound - remaining)
+	offset := scanBound - remaining
+	if offset < 0 || offset > scanBound {
+		return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
+	}
+	at := uint64(offset)
 	if len(lists) > 0 {
 		at = lists[0].start
 	}
@@ -1228,8 +1236,14 @@ func iffReplaceChunks(file meta.FileLike, ranges []iffRange, at uint64, encoded 
 		return &meta.TooMuchDataError{}
 	}
 	updated += uint64(len(encoded))
-	if !wide && updated > math.MaxUint32 {
-		return &meta.TooMuchDataError{}
+	var size [8]byte
+	if wide {
+		order.PutUint64(size[:], updated)
+	} else {
+		if updated > math.MaxUint32 {
+			return &meta.TooMuchDataError{}
+		}
+		order.PutUint32(size[:4], uint32(updated))
 	}
 	// Work backwards so each splice leaves earlier offsets valid.
 	end := at
@@ -1261,13 +1275,10 @@ func iffReplaceChunks(file meta.FileLike, ranges []iffRange, at uint64, encoded 
 	if _, err := file.Seek(4, io.SeekStart); err != nil {
 		return err
 	}
-	var size [8]byte
 	if wide {
-		order.PutUint64(size[:], updated)
 		_, err := file.Write(size[:])
 		return err
 	}
-	order.PutUint32(size[:4], uint32(updated))
 	_, err := file.Write(size[:4])
 	return err
 }
@@ -1337,16 +1348,24 @@ func iffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 	if tagChunkSize > math.MaxUint32 {
 		return &meta.FileEncodingError{Source: &meta.TooMuchDataError{}}
 	}
+	parentSize := ctx.streamLength - 8
+	if fileLen < 0 || ctx.insertAt < 0 || parentSize < 0 {
+		return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
+	}
 	if len(ctx.ranges) == 1 && ctx.ranges[0].end != uint64(fileLen) {
 		r := ctx.ranges[0]
-		existingLen := int64(r.end - r.start)
+		if r.start > math.MaxInt64 || r.end > math.MaxInt64 || r.end < r.start {
+			return &meta.FileEncodingError{Source: &meta.SizeMismatchError{}}
+		}
+		start := int64(r.start)
+		existingLen := int64(r.end) - start
 		// WAV has a `JUNK` chunk we can use to avoid rewriting the whole
 		// file. AIFF has no equivalent, so it always rewrites.
 		if isWav && writeOptions.PreferredPadding > 0 {
 			if len(tag) == 0 {
 				// No need to overwrite the tag: a JUNK FourCC turns it into
 				// filler.
-				if _, err := file.Seek(int64(r.start), io.SeekStart); err != nil {
+				if _, err := file.Seek(start, io.SeekStart); err != nil {
 					return &meta.FileEncodingError{Source: err}
 				}
 				if _, err := file.Write(junkChunkName); err != nil {
@@ -1358,7 +1377,7 @@ func iffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 			// A JUNK chunk needs at least a chunk header's worth of room
 			if existingLen-8 >= tagChunkSize {
 				remainder := existingLen - tagChunkSize
-				if _, err := file.Seek(int64(r.start), io.SeekStart); err != nil {
+				if _, err := file.Seek(start, io.SeekStart); err != nil {
 					return &meta.FileEncodingError{Source: err}
 				}
 				out := iffEncodeId3v2Chunk(tag, order, writeOptions)
@@ -1375,7 +1394,7 @@ func iffWriteId3v2Chunk(file meta.FileLike, tag []byte, writeOptions meta.WriteO
 	if len(tag) > 0 {
 		encoded = iffEncodeId3v2Chunk(tag, order, writeOptions)
 	}
-	if err := iffReplaceChunks(file, ctx.ranges, uint64(ctx.insertAt), encoded, uint64(ctx.streamLength-8), order, false); err != nil {
+	if err := iffReplaceChunks(file, ctx.ranges, uint64(ctx.insertAt), encoded, uint64(parentSize), order, false); err != nil {
 		return &meta.FileEncodingError{Source: err}
 	}
 	return nil
@@ -1448,7 +1467,11 @@ func iffFindExistingId3v2Chunk(file meta.FileLike, fileLen int64, order iffByteO
 		remaining -= int64(iffCorrectPositionRemaining(file, size, remaining))
 
 		if bytes.Equal(fcc[:], id3ChunkName) || bytes.Equal(fcc[:], id3ChunkName2) {
-			ctx.ranges = append(ctx.ranges, iffRange{uint64(chunkStart), uint64(ctx.streamLength - remaining)})
+			end := ctx.streamLength - remaining
+			if chunkStart < 0 || end < 0 || end < chunkStart || end > ctx.streamLength {
+				return ctx, &meta.SizeMismatchError{}
+			}
+			ctx.ranges = append(ctx.ranges, iffRange{uint64(chunkStart), uint64(end)})
 		}
 	}
 	ctx.insertAt = ctx.streamLength - remaining
