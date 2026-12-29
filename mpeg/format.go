@@ -723,11 +723,8 @@ func mpegFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Mp
 		return nil, &meta.FileParseError{Source: err}
 	}
 
-	lyricsOpts := parseOptions
-	lyricsOpts.ReadTags = true
-	// Lyrics3 — Rust propagates find errors via `?` and always reads the
-	// tag content (literal `true`), independent of read_tags.
-	if start, _, t, found, err := lyrics3.FindLyrics3(reader, true, lyricsOpts); err != nil {
+	// Locate Lyrics3 for the audio boundary even when its content is disabled.
+	if start, _, t, found, err := lyrics3.FindLyrics3(reader, parseOptions.ReadTags, parseOptions); err != nil {
 		return nil, &meta.FileParseError{Source: err}
 	} else if found {
 		switch v := t.(type) {

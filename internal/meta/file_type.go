@@ -378,15 +378,20 @@ func quickTypeGuess(buf []byte) (FileType, bool) {
 			return FileType{}, false
 		}
 	case 'O':
-		if len(buf) >= 36 && string(buf[:4]) == "OggS" {
-			if string(buf[29:35]) == "vorbis" {
+		if len(buf) >= 27 && string(buf[:4]) == "OggS" {
+			// The identification packet follows the entire lacing table.
+			// Retain the one-segment fallback for partial headers with a zero count.
+			off := 27 + max(1, int(buf[26]))
+			if len(buf) >= off+7 && string(buf[off+1:off+7]) == "vorbis" {
 				return FileTypeVorbis, true
 			}
-			if string(buf[28:36]) == "OpusHead" {
-				return FileTypeOpus, true
-			}
-			if string(buf[28:36]) == "Speex   " {
-				return FileTypeSpeex, true
+			if len(buf) >= off+8 {
+				switch string(buf[off : off+8]) {
+				case "OpusHead":
+					return FileTypeOpus, true
+				case "Speex   ":
+					return FileTypeSpeex, true
+				}
 			}
 			return FileType{}, false
 		}

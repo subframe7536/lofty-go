@@ -236,3 +236,124 @@ func TestMissingID3FooterPreservesAudio(t *testing.T) {
 		t.Fatal("missing footer consumed audio")
 	}
 }
+
+func TestReadTagsDisabledWithLyrics(t *testing.T) {
+	for _, name := range []string{"lyrics3.mp3", "lyrics3v2.mp3"} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := os.ReadFile(testAsset(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := ReadFrom(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := NewParseOptions()
+			opts.ReadTags = false
+			bare, err := ReadFrom(bytes.NewReader(raw), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bare.Tags()) != 0 || bare.Properties() != full.Properties() {
+				t.Fatalf("unexpected tags %v or changed properties", bare.TagTypes())
+			}
+		})
+	}
+}
+
+func TestReadOptionsWithCoverArt(t *testing.T) {
+	art, err := os.ReadFile(testAsset("issue_37.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"full_test.aac", "full_test.aiff", "full_test.ape", "full_test.dff", "full_test.dsf", "full_test.flac", "full_test.mp3", "m4a_codec_aac.m4a", "mpc_sv8.mpc", "full_test.opus", "full_test.ogg", "full_test.spx", "wav_format_pcm.wav", "full_test.wv"} {
+		t.Run(name, func(t *testing.T) {
+			data := readAsset(t, name)
+			tf, err := ReadFrom(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := NewBytesFile(data)
+			tag := NewTag(tf.PrimaryTagType())
+			tag.SetTitle("cover")
+			tag.PushPicture(PictureUnchecked(art).PicType(PictureTypeCoverFront).MimeType(MimeTypeJpeg).Build())
+			if err := tag.SaveTo(f, NewWriteOptions()); err != nil {
+				t.Fatal(err)
+			}
+			for _, readTags := range []bool{true, false} {
+				for _, readArt := range []bool{true, false} {
+					opts := NewParseOptions()
+					opts.ReadTags, opts.ReadCoverArt = readTags, readArt
+					got, err := ReadFrom(bytes.NewReader(f.Bytes()), opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got.Properties().Duration() != tf.Properties().Duration() {
+						t.Fatal("audio duration changed")
+					}
+					if !readTags {
+						// Ogg may expose its mandatory empty comment packet.
+						for _, g := range got.Tags() {
+							if !g.IsEmpty() || g.HasFormatSpecificItems() {
+								t.Fatalf("ReadTags=false returned content in %v", g.TagType())
+							}
+
+						}
+						continue
+					}
+					primary := got.PrimaryTag()
+					if primary == nil {
+						t.Fatal("missing primary tag")
+					}
+					if title, _ := primary.Title(); title != "cover" {
+						t.Fatalf("title = %q", title)
+					}
+					wantCount := 0
+					if readArt {
+						wantCount = 1
+					}
+					if primary.PictureCount() != wantCount {
+						t.Fatalf("ReadCoverArt=%v returned %d pictures", readArt, primary.PictureCount())
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestTagOnlyReadRejectsFalseADTS(t *testing.T) {
+	data, err := os.ReadFile(taglibPath("excessive_alloc.aif"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := NewParseOptions()
+	opts.ReadProperties = false
+	if tf, err := ReadFrom(bytes.NewReader(data), opts); err == nil {
+		t.Fatalf("accepted malformed FORM as %s", tf.FileType())
+	}
+}
+
+func TestOggProbeVariableSegmentTable(t *testing.T) {
+	for _, tc := range []struct {
+		sig string
+		typ FileType
+	}{{"OpusHead", FileTypeOpus}, {"Speex   ", FileTypeSpeex}, {"\x01vorbis", FileTypeVorbis}} {
+		for _, n := range []int{2, 32, 255} {
+			b := make([]byte, 27+n)
+			copy(b, "OggS")
+			b[26] = byte(n)
+			for i := 27; i < len(b); i++ {
+				b[i] = 255
+			}
+			b = append(b, tc.sig...)
+			if ft, ok := FileTypeFromBuffer(b); !ok || ft != tc.typ {
+				t.Errorf("%v %d laces: buffer guessed %v", tc.typ, n, ft)
+			}
+			r := bytes.NewReader(b)
+			p, err := NewProbe(r).GuessFileType()
+			if err != nil || p.FileType().OrZero() != tc.typ || r.Len() != len(b) {
+				t.Errorf("%v %d laces: probe failed or moved reader (%v)", tc.typ, n, err)
+			}
+		}
+	}
+}

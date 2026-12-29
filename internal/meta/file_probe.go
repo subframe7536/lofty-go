@@ -105,17 +105,25 @@ func (p *Probe) guessInner(maxJunkBytes int) (Option[FileType], error) {
 		return None[FileType](), err
 	}
 	bufLen, err := io.ReadFull(p.inner, buf[:])
-	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
-		return None[FileType](), err
+	bufSlice := buf[:bufLen]
+	if bufLen == len(buf) && string(buf[:4]) == "OggS" && buf[26] > 1 {
+		// Read only the additional lacing bytes needed for the codec signature.
+		extended := make([]byte, 27+int(buf[26])+8)
+		copy(extended, bufSlice)
+		n, readErr := io.ReadFull(p.inner, extended[bufLen:])
+		bufSlice = extended[:bufLen+n]
+		err = readErr
 	}
 	if _, err := p.inner.Seek(startingPosition, io.SeekStart); err != nil {
 		return None[FileType](), err
 	}
-	bufSlice := buf[:bufLen]
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return None[FileType](), err
+	}
 
 	// Give custom resolvers priority
 	if getGlobalOptions().UseCustomResolvers {
-		if f, ok := guessCustomResolvers(bufSlice); ok {
+		if f, ok := guessCustomResolvers(buf[:bufLen]); ok {
 			return Some(f), nil
 		}
 	}

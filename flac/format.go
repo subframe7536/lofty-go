@@ -619,6 +619,9 @@ func flacWriteBlocksAt(file meta.FileLike, scan *flacScanMetadata, vc *vorbis.Vo
 
 func init() {
 	meta.RegisterFormatReader(meta.FileTypeFlac, func(rs io.ReadSeeker, opts meta.ParseOptions) (*meta.TaggedFile, error) {
+		// Generic files expose pictures through a Vorbis tag. Avoid creating
+		// that tag when disabled. Native FLAC pictures remain independently selectable.
+		opts.ReadCoverArt = opts.ReadCoverArt && opts.ReadTags
 		f, err := FlacFileReadFrom(rs, opts)
 		if err != nil {
 			return nil, err

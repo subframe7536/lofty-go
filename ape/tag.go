@@ -93,7 +93,7 @@ type ApeHeader struct {
 
 // ReadApeHeader reads an APE header/footer's fields after the preamble.
 // If `footer` is set, the just-read 32 bytes were a footer and the reader is
-// seeked back to the start of the tag's items (or header).
+// positioned at the start of the tag's items.
 func ReadApeHeader(reader io.ReadSeeker, footer bool) (*ApeHeader, error) {
 	var data [24]byte
 	if _, err := io.ReadFull(reader, data[:]); err != nil {
@@ -101,42 +101,71 @@ func ReadApeHeader(reader io.ReadSeeker, footer bool) (*ApeHeader, error) {
 	}
 	version := binary.LittleEndian.Uint32(data[0:])
 	size := binary.LittleEndian.Uint32(data[4:])
-	if size < 32 {
+	// Each item needs two uint32 fields, a two-byte key and a terminator.
+	count := binary.LittleEndian.Uint32(data[8:])
+	if size < 32 || count > (size-32)/11 {
 		return nil, &ApeTagParseError{Source: &meta.SizeMismatchError{}}
 	}
 	h := &ApeHeader{
 		Version:   version,
 		Size:      size,
-		ItemCount: binary.LittleEndian.Uint32(data[8:]),
+		ItemCount: count,
 		Flags:     binary.LittleEndian.Uint32(data[12:]),
 	}
-	if footer {
-		// Seek back to the end of the header
-		if _, err := reader.Seek(-int64(size), io.SeekCurrent); err != nil {
-			return nil, err
-		}
-		// Version 1 doesn't include a header
-		if version == 2000 && h.Flags&apeHeaderContainsHeader != 0 {
-			h.Size = saturatingAdd32(h.Size, 32)
-		}
-	} else if version == 2000 && h.Flags&apeHeaderContainsFooter != 0 {
-		h.Size = saturatingAdd32(h.Size, 32)
+	if version != 1000 && version != 2000 || (h.Flags&apeHeaderIsHeader != 0) == footer {
+		return nil, &ApeTagParseError{Message: "invalid APE version or marker type"}
 	}
-	streamLength, err := util.StreamLen(reader)
+	pos, err := reader.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return nil, err
 	}
-	if uint64(h.Size) > streamLength {
-		return nil, &ApeTagParseError{Source: &meta.SizeMismatchError{}}
+	length, err := util.StreamLen(reader)
+	if err != nil {
+		return nil, err
+	}
+	mismatch := &ApeTagParseError{Source: &meta.SizeMismatchError{}}
+	items := pos
+	if footer {
+		items -= int64(size)
+		if items < 0 {
+			return nil, mismatch
+		}
+	} else if pos < 32 || uint64(pos-32)+uint64(size) > length {
+		return nil, mismatch
+	}
+	// The stored size covers items and one marker. Never extend a write
+	// range into audio solely on the strength of a flag. Some writers
+	// (including lofty) set bit 30 for paired tags, others leave it clear.
+	if version == 2000 {
+		mate := items + int64(size) - 32
+		required := h.Flags&apeHeaderContainsFooter != 0
+		if footer {
+			mate = items - 32
+			required = h.Flags&apeHeaderContainsHeader != 0
+		}
+		var other [32]byte
+		if (required || !footer) && mate >= 0 && uint64(mate)+32 <= length {
+			if _, err := reader.Seek(mate, io.SeekStart); err != nil {
+				return nil, err
+			}
+			if _, err := io.ReadFull(reader, other[:]); err != nil {
+				return nil, err
+			}
+		}
+		if bytes.Equal(other[:8], apePreamble) {
+			isHeader := binary.LittleEndian.Uint32(other[20:])&apeHeaderIsHeader != 0
+			if isHeader != footer || !bytes.Equal(other[8:20], data[:12]) || size > math.MaxUint32-32 {
+				return nil, mismatch
+			}
+			h.Size += 32
+		} else if required {
+			return nil, mismatch
+		}
+	}
+	if _, err := reader.Seek(items, io.SeekStart); err != nil {
+		return nil, err
 	}
 	return h, nil
-}
-
-func saturatingAdd32(a, b uint32) uint32 {
-	if a > math.MaxUint32-b {
-		return math.MaxUint32
-	}
-	return a + b
 }
 
 // ApeItem is a single item in an [ApeTag].
@@ -766,7 +795,29 @@ func ApeTagFromTag(input *meta.Tag) *ApeTag {
 func ReadApeTagWithHeader(reader io.ReadSeeker, header *ApeHeader, parseOptions meta.ParseOptions) (*ApeTag, error) {
 	tag := NewApeTag()
 	tag.ReadOnly = header.Flags&1 != 0
-	remainingSize := header.Size
+	if header.Size < 32 {
+		return nil, &ApeTagParseError{Source: &meta.SizeMismatchError{}}
+	}
+	remainingSize := header.Size - 32
+	var footerSize int64 = 32
+	if header.Flags&apeHeaderIsHeader != 0 {
+		// Recover the stored size because the public header exposes the
+		// full span and the original (ambiguous) footer flag.
+		if _, err := reader.Seek(-20, io.SeekCurrent); err != nil {
+			return nil, err
+		}
+		var raw [4]byte
+		if _, err := io.ReadFull(reader, raw[:]); err != nil {
+			return nil, err
+		}
+		if _, err := reader.Seek(16, io.SeekCurrent); err != nil {
+			return nil, err
+		}
+		footerSize = int64(header.Size) - int64(binary.LittleEndian.Uint32(raw[:]))
+		if footerSize != 0 && footerSize != 32 {
+			return nil, &ApeTagParseError{Source: &meta.SizeMismatchError{}}
+		}
+	}
 	// consume subtracts the real size of a piece of the item from the
 	// remaining tag size (deliberate deviation from Rust, which subtracts only
 	// the value size field); it never wraps.
@@ -776,6 +827,16 @@ func ReadApeTagWithHeader(reader io.ReadSeeker, header *ApeHeader, parseOptions 
 		}
 		remainingSize -= uint32(n) // #nosec G115 -- guarded: n <= uint64(remainingSize) <= MaxUint32 so the conversion cannot truncate
 		return nil
+	}
+
+	if header.Flags&apeHeaderIsHeader != 0 {
+		if err := consume(uint64(footerSize)); err != nil {
+			return nil, err
+		}
+	} else if header.Version == 2000 && header.Flags&apeHeaderContainsHeader != 0 {
+		if err := consume(32); err != nil {
+			return nil, err
+		}
 	}
 
 	parseItemWithKey := func(key string, flags, valueSize uint32) (*ApeItem, error) {
@@ -817,7 +878,7 @@ func ReadApeTagWithHeader(reader io.ReadSeeker, header *ApeHeader, parseOptions 
 
 	for i := uint32(0); i < header.ItemCount; i++ {
 		if remainingSize < 11 {
-			break
+			return nil, &ApeTagParseError{Source: &meta.SizeMismatchError{}}
 		}
 		var valueSizeBuf [4]byte
 		if _, err := io.ReadFull(reader, valueSizeBuf[:]); err != nil {
@@ -842,7 +903,7 @@ func ReadApeTagWithHeader(reader io.ReadSeeker, header *ApeHeader, parseOptions 
 		var key []byte
 		var kbuf [64]byte
 		for {
-			n, err := io.ReadFull(reader, kbuf[:])
+			n, err := io.ReadFull(reader, kbuf[:min(remainingSize, 64)])
 			if err != nil && err != io.ErrUnexpectedEOF {
 				return nil, &ApeTagParseError{Source: err}
 			}
@@ -892,7 +953,7 @@ func ReadApeTagWithHeader(reader io.ReadSeeker, header *ApeHeader, parseOptions 
 		}
 		tag.insert(item)
 	}
-	if _, err := reader.Seek(32, io.SeekCurrent); err != nil {
+	if _, err := reader.Seek(int64(remainingSize)+footerSize, io.SeekCurrent); err != nil {
 		return nil, &ApeTagParseError{Source: err}
 	}
 	return tag, nil
@@ -1036,6 +1097,9 @@ func ApeWriteTo(file meta.FileLike, tag *ApeTag, writeOptions meta.WriteOptions)
 			if _, err := file.Seek(apePos, io.SeekStart); err != nil {
 				return nil, err
 			}
+		}
+		if tags.headerFound && (tags.header[1] > apePos || tags.footerFound && tags.header[1] > tags.footer[0]) {
+			return nil, &meta.SizeMismatchError{}
 		}
 		return tags, nil
 	}

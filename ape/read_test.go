@@ -470,3 +470,53 @@ func TestApeProtectedTagOverridesConflictingTitle(t *testing.T) {
 		t.Fatal("mutated input")
 	}
 }
+
+func TestApePairedMarkers(t *testing.T) {
+	raw := readApev2Asset(t)
+	audio := apeTestMac(3990, 2, 10, 100)
+	for _, data := range [][]byte{raw, raw[:len(raw)-32]} {
+		r := bytes.NewReader(data)
+		tag, h, err := ReadApeTag(r, false, meta.NewParseOptions())
+		pos := len(data) - r.Len()
+		if err != nil || tag == nil || h == nil || int(h.Size) != len(data) || pos != len(data) {
+			t.Errorf("len=%d header=%+v end=%d err=%v", len(data), h, pos, err)
+		}
+	}
+	before := append(bytes.Clone(raw), audio...)
+	f, err := apeTestRead(t, before, meta.ParsingModeStrict)
+	if err != nil || f.Ape.IsNone() {
+		t.Errorf("leading tag: %v", err)
+	}
+	file := meta.NewBytesFile(bytes.Clone(before))
+	if err := ApeWriteTo(file, NewApeTag(), meta.NewWriteOptions()); err != nil || !bytes.Equal(file.Bytes(), audio) {
+		t.Errorf("leading removal left %d bytes, want %d: %v", len(file.Bytes()), len(audio), err)
+	}
+}
+
+func TestApeWriteRequiresMatchingMarkers(t *testing.T) {
+	audio := apeTestMac(3990, 2, 10, 100)
+	raw := apeTestTag(t, "Title", "title")
+	mismatch := bytes.Clone(raw)
+	binary.LittleEndian.PutUint32(mismatch[16:], 2)
+	impossible := bytes.Clone(raw)
+	binary.LittleEndian.PutUint32(impossible[16:], math.MaxUint32)
+	binary.LittleEndian.PutUint32(impossible[len(raw)-16:], math.MaxUint32)
+	for name, before := range map[string][]byte{
+		"impossible count": append(bytes.Clone(audio), impossible...),
+		"missing header":   append(bytes.Clone(audio), raw[32:]...),
+		"missing footer":   append(bytes.Clone(raw[:len(raw)-32]), audio...),
+		"different counts": append(bytes.Clone(audio), mismatch...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, respect := range []bool{true, false} {
+				opts := meta.NewWriteOptions()
+				opts.RespectReadOnly = respect
+				opts.ParseOptions.ReadTags = false
+				file := meta.NewBytesFile(bytes.Clone(before))
+				if err := ApeWriteTo(file, NewApeTag(), opts); err == nil || !bytes.Equal(file.Bytes(), before) {
+					t.Fatalf("unsafe edit: %d bytes became %d, err=%v", len(before), len(file.Bytes()), err)
+				}
+			}
+		})
+	}
+}

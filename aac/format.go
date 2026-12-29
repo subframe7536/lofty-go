@@ -275,17 +275,19 @@ func aacFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Aac
 		}
 	}
 
+	// A sync pattern alone can occur in unrelated data. Validate the
+	// first frame even when the caller only wants tags.
+	if _, err := reader.Seek(pos, io.SeekStart); err != nil {
+		return nil, &meta.FileParseError{Source: err}
+	}
+	firstHeader, next, err := findNextFrame(reader, parseOptions.ParsingMode, audioEnd)
+	if err != nil {
+		return nil, &meta.FileParseError{Source: err}
+	}
+	if firstHeader == nil {
+		return nil, &meta.FileParseError{Source: errors.New("file contains an invalid frame")}
+	}
 	if parseOptions.ReadProperties {
-		if _, err := reader.Seek(pos, io.SeekStart); err != nil {
-			return nil, &meta.FileParseError{Source: err}
-		}
-		firstHeader, next, err := findNextFrame(reader, parseOptions.ParsingMode, audioEnd)
-		if err != nil {
-			return nil, &meta.FileParseError{Source: err}
-		}
-		if firstHeader == nil {
-			return nil, &meta.FileParseError{Source: errors.New("file contains an invalid frame")}
-		}
 		// Walk known frame boundaries directly. Do not scan the payload for sync
 		// bytes or use the rounded bitrate of a VBR frame to estimate its duration.
 		samples := firstHeader.samples
