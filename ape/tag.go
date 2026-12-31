@@ -1469,7 +1469,7 @@ func apeReadProperties(data io.ReadSeeker, streamLen, fileLength uint64, parseMo
 		switch {
 		case version >= 3950:
 			blocksPerFrame = 73728 * 4
-		case version >= 3900 || (version >= 3800 && compressionLevel >= 4000):
+		case version >= 3900 || (version >= 3800 && compressionLevel == 4000):
 			blocksPerFrame = 73728
 		default:
 			blocksPerFrame = 9216
@@ -1495,10 +1495,10 @@ func apeReadProperties(data io.ReadSeeker, streamLen, fileLength uint64, parseMo
 		return p, nil
 	}
 
-	totalSamples := uint64(finalFrameBlocks)
-	if totalSamples > 1 {
-		totalSamples += uint64(blocksPerFrame) * uint64(totalFrames-1)
-	}
+	// totalFrames > 0 is guaranteed by the verification above. Upstream skips
+	// the multiplication when finalFrameBlocks <= 1, which drops every full
+	// frame; the MAC format always counts (totalFrames-1) full frames.
+	totalSamples := uint64(finalFrameBlocks) + uint64(blocksPerFrame)*uint64(totalFrames-1)
 	if p.SampleRate > 0 {
 		length := float64(totalSamples) * 1000.0 / float64(p.SampleRate)
 		p.Duration = util.DurationFromMillis(uint64(length + 0.5))
