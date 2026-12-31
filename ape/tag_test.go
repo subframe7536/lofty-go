@@ -561,3 +561,74 @@ func TestApeSplitTagKeepsUnparseableCoverArt(t *testing.T) {
 		}
 	}
 }
+
+// Deliberate deviation from upstream lofty-rs: lofty sets bit 30 on the
+// written header and footer, but per the APEv2 spec bit 30 means "no footer"
+// (mutagen HAS_NO_FOOTER; TagLib writes it clear). We always write a footer,
+// so the bit must be clear. Bit 31 (contains header) and bit 29 (is header,
+// header only) stay.
+func TestEncodeApeTagExactFlags(t *testing.T) {
+	tag := NewApeTag()
+	tag.Push(mustApeItem(t, "Title", meta.ItemValueText("x")))
+	data, err := encodeApeTag(tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := binary.LittleEndian.Uint32(data[20:]), uint32(0xA0000000); got != want {
+		t.Fatalf("header flags = %#x, want %#x", got, want)
+	}
+	if got, want := binary.LittleEndian.Uint32(data[len(data)-12:]), uint32(0x80000000); got != want {
+		t.Fatalf("footer flags = %#x, want %#x", got, want)
+	}
+}
+
+func TestApeWriteReadRoundTripFlags(t *testing.T) {
+	tag := NewApeTag()
+	tag.Push(mustApeItem(t, "Title", meta.ItemValueText("hello")))
+	tag.Push(mustApeItem(t, "Artist", meta.ItemValueText("world")))
+	data, err := encodeApeTag(tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, data []byte, footer bool) {
+		t.Helper()
+		r := bytes.NewReader(data)
+		if footer {
+			if _, err := r.Seek(-32, io.SeekEnd); err != nil {
+				t.Fatal(err)
+			}
+		}
+		parsed, _, err := ReadApeTag(r, footer, meta.NewParseOptions())
+		if err != nil || parsed == nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if parsed.Len() != 2 {
+			t.Fatalf("%s: len = %d, want 2", name, parsed.Len())
+		}
+		if it, ok := parsed.Item("Title"); !ok || !it.Value.Equal(meta.ItemValueText("hello")) {
+			t.Fatalf("%s: Title mismatch", name)
+		}
+	}
+	// New output (bit 30 clear), header-first and footer-first.
+	check("new header", data, false)
+	check("new footer", data, true)
+
+	// Old lofty output (bit 30 set on both edges).
+	old := append([]byte(nil), data...)
+	binary.LittleEndian.PutUint32(old[20:], apeHeaderIsHeader|apeHeaderContainsFooter|apeHeaderContainsHeader)
+	binary.LittleEndian.PutUint32(old[len(old)-12:], apeHeaderContainsFooter|apeHeaderContainsHeader)
+	check("old header", old, false)
+	check("old footer", old, true)
+
+	// The header-first path through ReadApeHeader accepts both variants.
+	for name, d := range map[string][]byte{"new": data, "old": old} {
+		r := bytes.NewReader(d)
+		if _, err := r.Seek(8, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		h, err := ReadApeHeader(r, false)
+		if err != nil || h == nil {
+			t.Fatalf("%s ReadApeHeader: %v", name, err)
+		}
+	}
+}

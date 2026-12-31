@@ -284,10 +284,10 @@ func TestEncodeApeTagFlagsAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	flags := func(off int) uint32 { return binary.LittleEndian.Uint32(data[off+20:]) }
-	if got, want := flags(0), apeHeaderIsHeader|apeHeaderContainsFooter|apeHeaderContainsHeader|1; got != want {
+	if got, want := flags(0), apeHeaderIsHeader|apeHeaderContainsHeader|1; got != want {
 		t.Fatalf("header flags = %#x, want %#x", got, want)
 	}
-	if got, want := flags(len(data)-32), apeHeaderContainsFooter|apeHeaderContainsHeader|1; got != want {
+	if got, want := flags(len(data)-32), apeHeaderContainsHeader|1; got != want {
 		t.Fatalf("footer flags = %#x, want %#x", got, want)
 	}
 	if got := binary.LittleEndian.Uint32(data[16:]); got != 2 {
@@ -501,10 +501,15 @@ func TestApeWriteRequiresMatchingMarkers(t *testing.T) {
 	impossible := bytes.Clone(raw)
 	binary.LittleEndian.PutUint32(impossible[16:], math.MaxUint32)
 	binary.LittleEndian.PutUint32(impossible[len(raw)-16:], math.MaxUint32)
+	// Written tags clear bit 30 (see encodeApeTag), so a header-only tag is
+	// indistinguishable from a deliberate one. Set the bit as old lofty did to
+	// keep the "header promises a footer" case covered.
+	noFooter := bytes.Clone(raw[:len(raw)-32])
+	binary.LittleEndian.PutUint32(noFooter[20:], apeHeaderIsHeader|apeHeaderContainsFooter|apeHeaderContainsHeader)
 	for name, before := range map[string][]byte{
 		"impossible count": append(bytes.Clone(audio), impossible...),
 		"missing header":   append(bytes.Clone(audio), raw[32:]...),
-		"missing footer":   append(bytes.Clone(raw[:len(raw)-32]), audio...),
+		"missing footer":   append(noFooter, audio...),
 		"different counts": append(bytes.Clone(audio), mismatch...),
 	} {
 		t.Run(name, func(t *testing.T) {

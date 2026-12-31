@@ -1469,7 +1469,7 @@ func apeReadProperties(data io.ReadSeeker, streamLen, fileLength uint64, parseMo
 		switch {
 		case version >= 3950:
 			blocksPerFrame = 73728 * 4
-		case version >= 3900 || (version >= 3800 && compressionLevel >= 4000):
+		case version >= 3900 || (version >= 3800 && compressionLevel == 4000):
 			blocksPerFrame = 73728
 		default:
 			blocksPerFrame = 9216
@@ -1495,10 +1495,10 @@ func apeReadProperties(data io.ReadSeeker, streamLen, fileLength uint64, parseMo
 		return p, nil
 	}
 
-	totalSamples := uint64(finalFrameBlocks)
-	if totalSamples > 1 {
-		totalSamples += uint64(blocksPerFrame) * uint64(totalFrames-1)
-	}
+	// totalFrames > 0 is guaranteed by the verification above. Upstream skips
+	// the multiplication when finalFrameBlocks <= 1, which drops every full
+	// frame; the MAC format always counts (totalFrames-1) full frames.
+	totalSamples := uint64(finalFrameBlocks) + uint64(blocksPerFrame)*uint64(totalFrames-1)
 	if p.SampleRate > 0 {
 		length := float64(totalSamples) * 1000.0 / float64(p.SampleRate)
 		p.Duration = util.DurationFromMillis(uint64(length + 0.5))
@@ -1651,8 +1651,12 @@ func encodeApeTag(t *ApeTag) ([]byte, error) {
 		binary.LittleEndian.PutUint32(b[20:], flags)
 		return b
 	}
-	header := edge(apeHeaderIsHeader | apeHeaderContainsFooter | apeHeaderContainsHeader)
-	footer := edge(apeHeaderContainsFooter | apeHeaderContainsHeader)
+	// Deliberate deviation from upstream lofty-rs: lofty sets bit 30 on both
+	// edges, but per the APEv2 spec bit 30 means "this tag has no footer"
+	// (mutagen HAS_NO_FOOTER). The footer is always written here, and TagLib
+	// also leaves the bit clear, so we clear it. The reader accepts both.
+	header := edge(apeHeaderIsHeader | apeHeaderContainsHeader)
+	footer := edge(apeHeaderContainsHeader)
 
 	out := make([]byte, 0, 64+content.Len())
 	out = append(out, header[:]...)
