@@ -1651,8 +1651,12 @@ func encodeApeTag(t *ApeTag) ([]byte, error) {
 		binary.LittleEndian.PutUint32(b[20:], flags)
 		return b
 	}
-	header := edge(apeHeaderIsHeader | apeHeaderContainsFooter | apeHeaderContainsHeader)
-	footer := edge(apeHeaderContainsFooter | apeHeaderContainsHeader)
+	// Deliberate deviation from upstream lofty-rs: lofty sets bit 30 on both
+	// edges, but per the APEv2 spec bit 30 means "this tag has no footer"
+	// (mutagen HAS_NO_FOOTER). The footer is always written here, and TagLib
+	// also leaves the bit clear, so we clear it. The reader accepts both.
+	header := edge(apeHeaderIsHeader | apeHeaderContainsHeader)
+	footer := edge(apeHeaderContainsHeader)
 
 	out := make([]byte, 0, 64+content.Len())
 	out = append(out, header[:]...)
