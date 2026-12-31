@@ -145,9 +145,10 @@ func TestWvNonStandardRateProperties(t *testing.T) {
 // Rust stores the channel count as a u16 ("unlimited" streams) and truncates
 // to u8 only in `From<WavPackProperties> for FileProperties`.
 func TestWvChannelsAreU16(t *testing.T) {
-	// ID_MULTICHANNEL, 6-byte element: channel byte 44 + high nibble 1 (+1) =
-	// 301 channels with a 24-bit mask.
-	first := []byte{0x0D, 0x03, 0x2C, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00}
+	// ID_MULTICHANNEL, 6-byte element (libwavpack layout): b0 = 44, b1 = stream
+	// count, b2 low nibble = 1 (channel count high bits), so (44|1<<8)+1 = 301
+	// channels, followed by a 24-bit mask.
+	first := []byte{0x0D, 0x03, 0x2C, 0x00, 0x01, 0x03, 0x00, 0x00}
 	data := append(wvtBlock(wvtDSDInitial, 2000, 1000, first), wvtBlock(wvtDSDFinal, 2000, 1000, nil)...)
 	f, err := wvtRead(t, data, meta.ParsingModeBestAttempt)
 	if err != nil {
@@ -173,5 +174,68 @@ func TestWvBitrateSaturates(t *testing.T) {
 	}
 	if f.Properties.AudioBitrate != math.MaxUint32 || f.Properties.OverallBitrate != math.MaxUint32 {
 		t.Fatalf("bitrates = %d/%d, want saturated", f.Properties.AudioBitrate, f.Properties.OverallBitrate)
+	}
+}
+
+// libwavpack read_channel_info: payloads of 2..5 bytes carry the channel
+// count in b0 (no +1) and a little-endian mask; 6 and 7 bytes use
+// channels = (b0 | (b2&0x0F)<<8) + 1 with the mask at b3...
+func TestWvChannelInfoLayouts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		payload  []byte
+		channels uint16
+		mask     uint32
+	}{
+		{"N2", []byte{6, 0x3f}, 6, 0x3f},
+		{"N3", []byte{2, 0x03, 0x01}, 2, 0x103},
+		{"N4", []byte{8, 0x01, 0x02, 0x03}, 8, 0x030201},
+		{"N5", []byte{8, 0x01, 0x02, 0x03, 0x04}, 8, 0x04030201},
+		{"N6", []byte{5, 0x00, 0x00, 0x3f, 0x00, 0x00}, 6, 0x3f},
+		// 300 channels: stored value 299 = 0x12B, low byte in b0, high nibble in b2.
+		{"N6 300ch", []byte{0x2B, 0x07, 0x71, 0x01, 0x02, 0x03}, 300, 0x030201},
+		{"N7", []byte{0x2B, 0x00, 0x01, 0x01, 0x02, 0x03, 0x04}, 300, 0x04030201},
+		{"N7 stream bits ignored", []byte{1, 0xFF, 0xF0, 0x03, 0, 0, 0}, 2, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := len(tc.payload)
+			body := append([]byte(nil), tc.payload...)
+			id := byte(wvIDMultichannel)
+			if n%2 == 1 {
+				id |= wvIDFlagOddSize
+				body = append(body, 0)
+			}
+			content := append([]byte{id, byte(len(body) / 2)}, body...)
+			// Following sub-block: non-standard sample rate 123456.
+			content = append(content, wvIDNonStandardSampleRate, 2, 0x40, 0xE2, 0x01, 0)
+			var p WavPackProperties
+			if err := wvExtendedMetaInfo(content, &p, meta.ParsingModeStrict); err != nil {
+				t.Fatal(err)
+			}
+			if p.Channels != tc.channels {
+				t.Fatalf("channels = %d, want %d", p.Channels, tc.channels)
+			}
+			if m, ok := p.ChannelMask.Get(); !ok || uint32(m) != tc.mask {
+				t.Fatalf("mask = %#x (%v), want %#x", uint32(m), ok, tc.mask)
+			}
+			if p.SampleRate != 123456 {
+				t.Fatalf("following sub-block not parsed: sample rate = %d", p.SampleRate)
+			}
+		})
+	}
+}
+
+func TestWvChannelInfoInvalidSizes(t *testing.T) {
+	for _, n := range []int{1, 8} {
+		body := make([]byte, n+n%2)
+		id := byte(wvIDMultichannel)
+		if n%2 == 1 {
+			id |= wvIDFlagOddSize
+		}
+		content := append([]byte{id, byte(len(body) / 2)}, body...)
+		var p WavPackProperties
+		if err := wvExtendedMetaInfo(content, &p, meta.ParsingModeStrict); err == nil {
+			t.Fatalf("N=%d: expected error", n)
+		}
 	}
 }

@@ -411,19 +411,22 @@ func wvExtendedMetaInfo(content []byte, p *WavPackProperties, mode meta.ParsingM
 				pos += 4
 				size -= 4
 			case 4:
-				channels |= uint16(content[pos]&0xF) << 8
-				channels++
-				pos++
-				mask = uint32(content[pos]) | uint32(content[pos+1])<<8 | uint32(content[pos+2])<<16
-				pos += 3
-				size -= 4
-			case 5:
-				channels |= uint16(content[pos]&0xF) << 8
-				channels++
-				pos++
-				mask = binary.LittleEndian.Uint32(content[pos:])
-				pos += 4
+				// libwavpack read_channel_info, 6-byte payload: b0 = channel
+				// count low bits, b1 = stream count low bits, b2 low nibble =
+				// channel count high bits, b3..b5 = mask. The count byte b0
+				// was already consumed above.
+				b0, b2 := content[pos-1], content[pos+1]
+				channels = (uint16(b0) | uint16(b2&0x0F)<<8) + 1
+				mask = uint32(content[pos+2]) | uint32(content[pos+3])<<8 | uint32(content[pos+4])<<16
+				pos += 5
 				size -= 5
+			case 5:
+				// 7-byte payload: same layout with a 4-byte mask b3..b6.
+				b0, b2 := content[pos-1], content[pos+1]
+				channels = (uint16(b0) | uint16(b2&0x0F)<<8) + 1
+				mask = binary.LittleEndian.Uint32(content[pos+2:])
+				pos += 6
+				size -= 6
 			default:
 				return &WavPackParseError{Message: "encountered invalid channel info size"}
 			}
