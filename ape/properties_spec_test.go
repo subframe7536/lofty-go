@@ -49,12 +49,12 @@ func apeMillis(t *testing.T, data []byte) uint64 {
 func TestApeTotalSamplesWithTinyFinalFrame(t *testing.T) {
 	const rate = 44100
 	for _, final := range []uint32{0, 1, 2} {
-		want := uint64((uint64(2)*73728*4 + uint64(final)) * 1000 * 1 / rate)
+		want := (uint64(2)*73728*4 + uint64(final)) * 1000 * 1 / rate
 		got := apeMillis(t, legacyApeHeader(3950, 0, rate, 3, final))
 		if diff := int64(got) - int64(want); diff < -1 || diff > 1 {
 			t.Errorf("legacy final=%d: got %dms want ~%dms", final, got, want)
 		}
-		want = uint64((uint64(2)*1000 + uint64(final)) * 1000 / rate)
+		want = (uint64(2)*1000 + uint64(final)) * 1000 / rate
 		got = apeMillis(t, modernApeHeader(3990, rate, 1000, 3, final))
 		if diff := int64(got) - int64(want); diff < -1 || diff > 1 {
 			t.Errorf("modern final=%d: got %dms want ~%dms", final, got, want)

@@ -33,7 +33,7 @@ func oggTestDuration(t *testing.T, file []byte) time.Duration {
 }
 
 // A last page with granule position -1 (no packet ends on it) is skipped in
-// favour of the previous page with a valid granule.
+// favor of the previous page with a valid granule.
 func TestOggLastPageGranuleMinusOneIsSkipped(t *testing.T) {
 	file := oggTestSpecHeaders()
 	file = append(file, oggTestPage(2, 88200, 0, [][]byte{{0xAA}})...)
