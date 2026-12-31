@@ -185,7 +185,12 @@ func oggFirstPage(reader io.ReadSeeker) (serial uint32, granule uint64, err erro
 // (`MissingMagic`/`InvalidVersion`/`BadSegmentCount`) are bounded by
 // `headerEnd`. Any other error aborts the search and the caller falls back to
 // the 1000ms default length.
-func oggLastGranulePos(reader io.ReadSeeker, headerEnd int64) (uint64, error) {
+//
+// Deliberate deviation from upstream (RFC 3533): pages whose granule position
+// is -1 (0xFFFFFFFFFFFFFFFF, "no packet finishes on this page") and pages
+// belonging to another logical stream than `serial` are skipped, continuing
+// the backward search for an earlier page of the same stream.
+func oggLastGranulePos(reader io.ReadSeeker, headerEnd int64, serial uint32) (uint64, error) {
 	found, err := util.NewRevPatternSearcher(reader, oggPreamble).Search()
 	if err != nil {
 		return 0, err
@@ -200,18 +205,22 @@ func oggLastGranulePos(reader io.ReadSeeker, headerEnd int64) (uint64, error) {
 		}
 		page, err := readOggPage(reader)
 		if err == nil {
-			return page.granulePos, nil
+			if page.serial == serial && page.granulePos != math.MaxUint64 {
+				return page.granulePos, nil
+			}
+			// Unusable page, keep searching backward
+		} else {
+			var he *oggHeaderError
+			if !errors.As(err, &he) {
+				return 0, err
+			}
+			if !errors.Is(he.err, errOggMissingMagic) &&
+				!errors.Is(he.err, errOggInvalidVersion) &&
+				!errors.Is(he.err, errOggBadSegmentCount) {
+				return 0, err
+			}
+			// False positive, keep searching
 		}
-		var he *oggHeaderError
-		if !errors.As(err, &he) {
-			return 0, err
-		}
-		if !errors.Is(he.err, errOggMissingMagic) &&
-			!errors.Is(he.err, errOggInvalidVersion) &&
-			!errors.Is(he.err, errOggBadSegmentCount) {
-			return 0, err
-		}
-		// False positive, keep searching
 		if _, err := reader.Seek(current, io.SeekStart); err != nil {
 			return 0, err
 		}
@@ -358,7 +367,7 @@ func oggReadTaggedAs(reader io.ReadSeeker, parseOptions meta.ParseOptions, fType
 		return nil, nil, headerErr(err)
 	}
 
-	_, firstGranule, err := oggFirstPage(reader)
+	firstSerial, firstGranule, err := oggFirstPage(reader)
 	if err != nil {
 		return nil, nil, headerErr(&OggParseError{Source: err})
 	}
@@ -475,7 +484,7 @@ func oggReadTaggedAs(reader io.ReadSeeker, parseOptions meta.ParseOptions, fType
 		if fType == meta.FileTypeOpus {
 			rate = 48000
 		}
-		if granule, err := oggLastGranulePos(reader, headerEnd); err == nil && rate > 0 {
+		if granule, err := oggLastGranulePos(reader, headerEnd, firstSerial); err == nil && rate > 0 {
 			// Duration = (last_abgp - first_abgp [- preskip]) / rate, in whole ms
 			var total uint64
 			if granule > firstGranule {
