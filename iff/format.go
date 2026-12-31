@@ -641,6 +641,19 @@ func wavFileReadFrom(reader io.ReadSeeker, parseOptions meta.ParseOptions) (*Wav
 			return nil, &meta.FileParseError{Source: herr}
 		}
 		if !ok {
+			// A `data` chunk whose declared size exceeds the bytes left in the
+			// file (truncated file, or a streamed WAV with size 0xFFFFFFFF) is
+			// kept with its size clamped to the bytes actually present.
+			// Deliberate deviation from upstream, which drops the chunk.
+			if parseOptions.ReadProperties && streamLen == 0 && validFourCC(fcc) && bytes.Equal(fcc[:], dataPreamble) {
+				avail := remaining - 8
+				if avail > 0 {
+					streamLen = uint32(min(int64(size), avail)) // #nosec G115 -- bounded by size (a uint32)
+					if hp, serr := reader.Seek(0, io.SeekCurrent); serr == nil {
+						_, _ = reader.Seek(hp+int64(streamLen), io.SeekStart)
+					}
+				}
+			}
 			break
 		}
 		remaining -= 8
@@ -860,7 +873,11 @@ func wavReadProperties(fmt []byte, totalSamples, streamLen uint32, fileLength ui
 	if channelsU8 == 0 {
 		return &IffParseError{Message: "file contains 0 channels"}
 	}
-	if bitsPerSample%8 != 0 {
+	// Compressed formats (e.g. 4-bit IMA/MS ADPCM) legitimately use bit depths
+	// that are not a multiple of 8; only PCM and IEEE float must be byte-aligned.
+	// Deliberate deviation from upstream, which rejects every such file.
+	pcm := formatTag == 1 || formatTag == 3
+	if pcm && bitsPerSample%8 != 0 {
 		return &IffParseError{Message: "bits per sample is not a multiple of 8"}
 	}
 
@@ -878,11 +895,10 @@ func wavReadProperties(fmt []byte, totalSamples, streamLen uint32, fileLength ui
 		bitDepth = uint8(bps) // #nosec G115 -- mirrors Rust `bytes_per_sample.saturating_mul(8) as u8` cast; truncation is intentional parity
 	}
 
-	pcm := formatTag == 1 || formatTag == 3
 	if !pcm && totalSamples == 0 {
 		return &IffParseError{Message: "non-PCM format identified, no \"fact\" chunk found"}
 	}
-	if bitsPerSample > 0 && (totalSamples == 0 || pcm) {
+	if bitsPerSample >= 8 && (totalSamples == 0 || pcm) {
 		totalSamples = streamLen / (uint32(channelsU8) * uint32(bitsPerSample/8))
 	}
 
